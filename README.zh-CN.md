@@ -20,7 +20,7 @@
 | 包 | 说明 | Android | iOS |
 |---|---|:---:|:---:|
 | [`@lynativekit/core`](packages/core/README.md) | 公共宿主桥接：名字表、模块查找、事件、Sparkling 方法调用 | ✓ | ✓ |
-| [`@lynativekit/notify`](packages/notify/README.md) | 本地通知、通知点击、网络变化、保活支持 | ✓ | ✓ |
+| [`@lynativekit/notify`](packages/notify/README.md) | 本地通知、通知点击、网络变化、保活支持、iOS 远程推送（APNs） | ✓ | ✓ |
 | [`@lynativekit/call`](packages/call/README.md) | 基于系统 WebView 中声网 Web SDK 的语音和视频通话，`<agora-video>` 元件 | ✓ | ✓ |
 | [`@lynativekit/media`](packages/media/README.md) | 相册、相机和文件选择，保存与分享，用其他应用打开文件 | ✓ | ✓ |
 | [`@lynativekit/scan`](packages/scan/README.md) | 二维码扫描：`<qr-camera>` 元件、手电筒、相册识别 | ✓ | ✓ |
@@ -184,6 +184,8 @@ class MainActivity : ComponentActivity(), PluginHost {
 
 4. 在 Info.plist 中加入各包要求的用途说明。
 
+5. 需要 iOS 远程推送时，把 AppDelegate 的 APNs 回调转给 `NotifyCenter`（见 notify 的 README）。
+
 各包特有的接入步骤见其 README。
 
 ## 使用
@@ -227,6 +229,7 @@ API 约定：
 | `module.exit`、`module.statusBar`、`module.resPack`、`module.locate` | `HostExit`、`HostStatusBar`、`HostResPack`、`HostLocate` |
 | `event.back`、`event.notifyOpen`、`event.netChanged` | `hostBack`、`hostNotifyOpen`、`hostNetChanged` |
 | `event.scanCode`、`event.resPackProgress`、`event.rtc` | `hostScanCode`、`hostResPackProgress`、`hostRtc` |
+| `event.remoteToken`、`event.remoteTokenError`、`event.remoteMessage` | `hostRemoteToken`、`hostRemoteTokenError`、`hostRemoteMessage` |
 | `method.pickAlbum`、`method.saveImage`、`method.shareImage` | `host.pickAlbum`、`host.saveImage`、`host.shareImage` |
 | `method.shareFile`、`method.openFile`、`method.decodeVoice` | `host.shareFile`、`host.openFile`、`host.decodeVoice` |
 | `node.imeCloser` | `host-ime-closer` |

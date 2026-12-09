@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/locate",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Foreground single position fix for Lynx apps (Android LocationManager GPS, iOS CoreLocation).",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@lynativekit/core": "0.3.0"
+    "@lynativekit/core": "0.4.0"
   },
   "scripts": {
     "build": "tsc -b",

@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-10
+
+Adds iOS remote notifications (APNs) to `@lynativekit/notify`. No breaking changes; all packages move to 0.4.0 together.
+
+### Added
+
+- `@lynativekit/notify`
+  - Methods `registerRemote()` (iOS asks APNs for a device token when notifications are already authorized, never prompts; answers `ok`, `denied`, or `unsupported` on Android), `remoteToken()` (latest token of this process, lowercase hex) and `takeRemoteMessages()` (received remote notifications not yet taken, as `{ data }` entries; Android answers `[]`).
+  - Events `remoteToken` (`{ token }`, default `hostRemoteToken`), `remoteTokenError` (`{ message }`, default `hostRemoteTokenError`) and `remoteMessage` (no fields, default `hostRemoteMessage`). JS: `onRemoteToken`, `onRemoteTokenError`, `onRemoteMessage`, `parseRemoteMessages()`.
+  - iOS `NotifyCenter.shared.didRegister(deviceToken:)`, `didFailToRegister(error:)` and `didReceiveRemote(userInfo:completion:)` for the host's AppDelegate, and `maxQueuedRemoteMessages` (default 32) and `remoteMessageGraceSeconds` (default 2).
+- `@lynativekit/core`: names-table codes `notify.registerRemote`, `notify.remoteToken`, `notify.takeRemoteMessages`, `event.remoteToken`, `event.remoteTokenError` and `event.remoteMessage`.
+
+### Changed
+
+- `@lynativekit/notify` iOS: in the `data` of a tapped remote notification, non-string userInfo values are now JSON text (a nested object can be read with `JSON.parse`) instead of their Swift description.
+
 ## 0.3.0 - 2026-12-09
 
 Removes every app-specific assumption: the packages are now generic plugins with configurable defaults. All packages move to 0.3.0 together.

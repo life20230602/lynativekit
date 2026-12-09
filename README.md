@@ -20,7 +20,7 @@ English | [Simplified Chinese](README.zh-CN.md)
 | Package | Description | Android | iOS |
 |---|---|:---:|:---:|
 | [`@lynativekit/core`](packages/core/README.md) | Shared host bridge: names table, module lookup, events, Sparkling method calls | ✓ | ✓ |
-| [`@lynativekit/notify`](packages/notify/README.md) | Local notifications, notification taps, network changes, keep-alive support | ✓ | ✓ |
+| [`@lynativekit/notify`](packages/notify/README.md) | Local notifications, notification taps, network changes, keep-alive support, iOS remote notifications (APNs) | ✓ | ✓ |
 | [`@lynativekit/call`](packages/call/README.md) | Voice and video calls on the Agora Web SDK in a system WebView, `<agora-video>` element | ✓ | ✓ |
 | [`@lynativekit/media`](packages/media/README.md) | Photo, camera and document pickers, saving and sharing, opening files in other apps | ✓ | ✓ |
 | [`@lynativekit/scan`](packages/scan/README.md) | QR code scanning with a `<qr-camera>` element, torch and album recognition | ✓ | ✓ |
@@ -184,6 +184,8 @@ Lifecycle events, permission prompts and activity results reach the plugins thro
 
 4. Add the Info.plist usage descriptions the packages require.
 
+5. For iOS remote notifications, forward the APNs callbacks of the AppDelegate to `NotifyCenter` (see the notify README).
+
 Each package README lists its own setup steps.
 
 ## Usage
@@ -227,6 +229,7 @@ Native module names, global event names and iOS Sparkling method names are looke
 | `module.exit`, `module.statusBar`, `module.resPack`, `module.locate` | `HostExit`, `HostStatusBar`, `HostResPack`, `HostLocate` |
 | `event.back`, `event.notifyOpen`, `event.netChanged` | `hostBack`, `hostNotifyOpen`, `hostNetChanged` |
 | `event.scanCode`, `event.resPackProgress`, `event.rtc` | `hostScanCode`, `hostResPackProgress`, `hostRtc` |
+| `event.remoteToken`, `event.remoteTokenError`, `event.remoteMessage` | `hostRemoteToken`, `hostRemoteTokenError`, `hostRemoteMessage` |
 | `method.pickAlbum`, `method.saveImage`, `method.shareImage` | `host.pickAlbum`, `host.saveImage`, `host.shareImage` |
 | `method.shareFile`, `method.openFile`, `method.decodeVoice` | `host.shareFile`, `host.openFile`, `host.decodeVoice` |
 | `node.imeCloser` | `host-ime-closer` |

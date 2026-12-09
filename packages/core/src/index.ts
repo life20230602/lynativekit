@@ -23,6 +23,9 @@ export const DEFAULT_HOST_NAMES = {
   'notify.requestPermission': 'requestPermission',
   'notify.openSettings': 'openSettings',
   'notify.takeLaunchPayload': 'takeLaunchPayload',
+  'notify.registerRemote': 'registerRemote',
+  'notify.remoteToken': 'remoteToken',
+  'notify.takeRemoteMessages': 'takeRemoteMessages',
 
   'module.call': 'HostCall',
   'call.initialize': 'initialize',
@@ -86,6 +89,9 @@ export const DEFAULT_HOST_NAMES = {
   'event.scanCode': 'hostScanCode',
   'event.resPackProgress': 'hostResPackProgress',
   'event.rtc': 'hostRtc',
+  'event.remoteToken': 'hostRemoteToken',
+  'event.remoteTokenError': 'hostRemoteTokenError',
+  'event.remoteMessage': 'hostRemoteMessage',
 
   'method.pickAlbum': 'host.pickAlbum',
   'method.saveImage': 'host.saveImage',

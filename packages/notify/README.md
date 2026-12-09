@@ -1,8 +1,8 @@
 # @lynativekit/notify
 
-Local notifications, notification taps, foreground cues, network change events and keep-alive support for Lynx apps.
+Local notifications, notification taps, foreground cues, network change events, keep-alive support and iOS remote notifications (APNs) for Lynx apps.
 
-This package posts local notifications only. It does not integrate a push service.
+On iOS it hands the APNs device token and received remote notifications to JS; sending them is up to your server. Android has no remote notifications here (no FCM).
 
 ## Platform support
 
@@ -12,6 +12,7 @@ This package posts local notifications only. It does not integrate a push servic
 | Network change events | ✓ | ✓ |
 | Keep-alive while `keepAlive(true)` | Foreground service | Background task |
 | Foreground banners for local notifications | Shown | Configurable, not shown by default |
+| Remote notifications (device token, received, tapped) | — | ✓ (APNs) |
 
 ## Installation
 
@@ -72,7 +73,31 @@ Set `NotifyPlugin.keepAliveService = false` if you only want network change even
 
 Optional: `NotifyCenter.shared.foregroundPresentation` (default `[]`, local notifications are not shown while the app is in the foreground) and `NotifyCenter.shared.remoteForegroundPresentation` (default `[.badge]`).
 
-No Info.plist keys are required.
+No Info.plist keys are required for local notifications.
+
+#### Remote notifications (APNs)
+
+Optional. To receive remote notifications:
+
+1. Enable the Push Notifications capability (`aps-environment` entitlement). For data-only (`content-available`) notifications also add `remote-notification` to `UIBackgroundModes`.
+2. Forward the AppDelegate callbacks:
+
+```swift
+func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+  NotifyCenter.shared.didRegister(deviceToken: deviceToken)
+}
+
+func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+  NotifyCenter.shared.didFailToRegister(error: error)
+}
+
+func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                 fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+  NotifyCenter.shared.didReceiveRemote(userInfo: userInfo, completion: completionHandler)
+}
+```
+
+Optional: `NotifyCenter.shared.maxQueuedRemoteMessages` (default `32`, received notifications kept for `takeRemoteMessages()`, oldest dropped first) and `remoteMessageGraceSeconds` (default `2`, how long `didReceiveRemote` waits before calling the completion handler so JS can act while the app is awake).
 
 ## Usage
 
@@ -117,7 +142,14 @@ Notify.clear('order-1042');
 | `keepAlive(on)` | `boolean` | Turns keep-alive and network change events on or off. |
 | `onOpen(listener)` | `Unsubscribe` | Subscribes to notification taps. |
 | `onNetChanged(listener)` | `Unsubscribe` | Subscribes to network changes. |
+| `registerRemote()` | `Promise<'ok' \| 'denied' \| 'unsupported'>` | iOS: asks APNs for a device token when notifications are already authorized; never prompts. Android: `'unsupported'`. |
+| `remoteToken()` | `Promise<string>` | iOS: the latest device token of this process (lowercase hex), or `''`. Android: `''`. |
+| `takeRemoteMessages()` | `Promise<RemoteMessage[]>` | iOS: received remote notifications not yet taken, oldest first, including one that woke the app before any page existed. Taking them clears them. Android: `[]`. |
+| `onRemoteToken(listener)` | `Unsubscribe` | Subscribes to new device tokens. |
+| `onRemoteTokenError(listener)` | `Unsubscribe` | Subscribes to registration failures. |
+| `onRemoteMessage(listener)` | `Unsubscribe` | Remote notifications are waiting; take them with `takeRemoteMessages()`. |
 | `parseRemoteTap(payload)` | `RemoteNotificationTap \| undefined` | Parses the payload of a tapped remote notification (iOS). |
+| `parseRemoteMessages(raw)` | `RemoteMessage[]` | Parses the JSON array the native `takeRemoteMessages` answers. |
 
 `LocalNotification`:
 
@@ -138,7 +170,11 @@ Notify.clear('order-1042');
 
 ### Remote notifications on iOS
 
-When the host has set up remote notifications, a tapped remote notification is returned through the same channel. Its payload is `{"notification":{"id":…,"action":"default","data":{…}}}`, where `id` is the request identifier and `data` holds the notification's userInfo fields other than `aps`, as strings. Use `parseRemoteTap(payload)` to read it.
+When the host has set up remote notifications (see Setup), call `registerRemote()` once notifications are authorized and send the token from `onRemoteToken` (or `remoteToken()`) to your server.
+
+- A received remote notification is queued and announced by `onRemoteMessage`; read it with `takeRemoteMessages()`. Each entry is `{ data }`, the notification's userInfo fields other than `aps`: strings as they are, other values as JSON text. Call `takeRemoteMessages()` on start-up too: a data-only notification that woke the app in the background stays queued until a page takes it.
+- A tapped remote notification is returned through the same channel as local ones. Its payload is `{"notification":{"id":…,"action":"default","data":{…}}}`, where `id` is the request identifier and `data` is built the same way. Use `parseRemoteTap(payload)` to read it.
+- In the foreground a remote notification is shown with `NotifyCenter.shared.remoteForegroundPresentation` (default `[.badge]`: no banner).
 
 ## Events
 
@@ -146,6 +182,9 @@ When the host has set up remote notifications, a tapped remote notification is r
 |---|---|---|
 | `event.notifyOpen` | `hostNotifyOpen` | `NotifyOpenEvent`: `{ payload?: string }`. Read the payload with `takeLaunchPayload()`. |
 | `event.netChanged` | `hostNetChanged` | `NetChangedEvent`: `{ online: boolean, switched: boolean }`. Sent only while `keepAlive(true)` is on. The first state is recorded, not sent. |
+| `event.remoteToken` | `hostRemoteToken` | `RemoteTokenEvent`: `{ token: string }` (iOS). |
+| `event.remoteTokenError` | `hostRemoteTokenError` | `RemoteTokenErrorEvent`: `{ message: string }` (iOS). |
+| `event.remoteMessage` | `hostRemoteMessage` | No fields. Remote notifications are waiting for `takeRemoteMessages()` (iOS). |
 
 ## Native module
 

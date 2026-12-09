@@ -16,6 +16,7 @@ import io.lynativekit.core.HostPlugins
  * - show posts a notification; its `tap` string comes back unchanged through takeLaunchPayload when the user taps
  *   it, and the notifyOpen event (default `hostNotifyOpen`) tells a running page to take it. Answers "ok", "denied"
  *   or "fail".
+ * - registerRemote / remoteToken / takeRemoteMessages are iOS only (APNs); here they answer "unsupported", "" and "[]".
  * - keepAlive(on) watches network changes (netChanged event, default `hostNetChanged`) and, when
  *   [NotifyPlugin.keepAliveService] is on, runs the keep-alive foreground service; off stops both.
  */
@@ -99,6 +100,24 @@ class NotifyModule(context: Context) : LynxModule(context) {
             NetworkWatch.unregister(app)
             KeepAliveService.disable(app)
         }
+    }
+
+    /** Remote notifications are iOS only (no FCM here): always "unsupported". */
+    @LynxMethod
+    fun registerRemote(callback: Callback?) {
+        callback?.invoke("unsupported")
+    }
+
+    /** iOS only: always "". */
+    @LynxMethod
+    fun remoteToken(callback: Callback?) {
+        callback?.invoke("")
+    }
+
+    /** iOS only: always "[]". */
+    @LynxMethod
+    fun takeRemoteMessages(callback: Callback?) {
+        callback?.invoke("[]")
     }
 
     private companion object {

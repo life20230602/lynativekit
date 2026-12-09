@@ -41,6 +41,25 @@ export interface NetChangedEvent {
   switched: boolean;
 }
 
+/** `registerRemote` result: a token was requested, notifications are not authorized, or the platform has no remote notifications. */
+export type RemoteRegisterResult = 'ok' | 'denied' | 'unsupported';
+
+/** `event.remoteToken`: the APNs device token, lowercase hex. */
+export interface RemoteTokenEvent {
+  token: string;
+}
+
+/** `event.remoteTokenError`: APNs registration failed. */
+export interface RemoteTokenErrorEvent {
+  message: string;
+}
+
+/** A received remote notification, as {@link Notify.takeRemoteMessages} returns it. */
+export interface RemoteMessage {
+  /** The notification's userInfo fields except `aps`: strings as they are, other values as JSON text. */
+  data: Record<string, string>;
+}
+
 function asPermission(raw: unknown): NotifyPermission {
   return raw === 'granted' || raw === 'denied' || raw === 'undetermined' ? raw : 'unavailable';
 }
@@ -88,6 +107,42 @@ export const Notify = {
    */
   keepAlive: (on: boolean): boolean => sendHost('notify', 'keepAlive', on),
 
+  /**
+   * iOS: asks APNs for a device token when notifications are already authorized (never prompts). The token arrives
+   * through {@link Notify.onRemoteToken}, a failure through {@link Notify.onRemoteTokenError}. Android: 'unsupported'.
+   */
+  registerRemote: async (): Promise<RemoteRegisterResult> => {
+    const raw = await callHost('notify', 'registerRemote');
+    return raw === 'ok' || raw === 'denied' ? raw : 'unsupported';
+  },
+
+  /** iOS: the latest device token of this process, '' when none yet. Android: always ''. */
+  remoteToken: async (): Promise<string> => asString(await callHost('notify', 'remoteToken')),
+
+  /**
+   * iOS: every remote notification received (and not yet taken) while the app ran, including one that woke the app
+   * in the background before any page existed; oldest first. Taking them clears them. Call on start-up and after
+   * each {@link Notify.onRemoteMessage} event. Android: always [].
+   */
+  takeRemoteMessages: async (): Promise<RemoteMessage[]> => parseRemoteMessages(asString(await callHost('notify', 'takeRemoteMessages'))),
+
+  /** `event.remoteToken` (default `hostRemoteToken`). */
+  onRemoteToken: (listener: (event: RemoteTokenEvent) => void): Unsubscribe =>
+    onHostEvent('remoteToken', (raw) => {
+      const token = raw && typeof raw === 'object' ? (raw as { token?: unknown }).token : undefined;
+      if (typeof token === 'string' && token) listener({ token });
+    }),
+
+  /** `event.remoteTokenError` (default `hostRemoteTokenError`). */
+  onRemoteTokenError: (listener: (event: RemoteTokenErrorEvent) => void): Unsubscribe =>
+    onHostEvent('remoteTokenError', (raw) => {
+      const message = raw && typeof raw === 'object' ? (raw as { message?: unknown }).message : undefined;
+      listener({ message: typeof message === 'string' ? message : '' });
+    }),
+
+  /** `event.remoteMessage` (default `hostRemoteMessage`): remote notifications are waiting; take them with {@link Notify.takeRemoteMessages}. */
+  onRemoteMessage: (listener: () => void): Unsubscribe => onHostEvent('remoteMessage', () => listener()),
+
   /** `event.notifyOpen` (default `hostNotifyOpen`). */
   onOpen: (listener: (event: NotifyOpenEvent) => void): Unsubscribe =>
     onHostEvent('notifyOpen', (raw) => {
@@ -105,11 +160,33 @@ export const Notify = {
     }),
 } as const;
 
+/** Parses the JSON array `takeRemoteMessages` answers; malformed entries are dropped. */
+export function parseRemoteMessages(raw: string): RemoteMessage[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: RemoteMessage[] = [];
+    for (const entry of parsed) {
+      const data = entry && typeof entry === 'object' ? (entry as { data?: unknown }).data : undefined;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      const fields: Record<string, string> = {};
+      for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+        if (typeof value === 'string') fields[key] = value;
+      }
+      out.push({ data: fields });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** The payload iOS hands back for a tapped remote notification. */
 export interface RemoteNotificationTap {
   id: string;
   action: string;
-  /** The notification's userInfo fields except `aps`, as strings. */
+  /** The notification's userInfo fields except `aps`: strings as they are, other values as JSON text. */
   data: Record<string, string>;
 }
 

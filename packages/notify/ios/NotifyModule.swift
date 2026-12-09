@@ -15,6 +15,13 @@ import UserNotifications
 ///    event, default `hostNetChanged`), and asks for background execution time with
 ///    `UIApplication.beginBackgroundTask` when the app enters the background, ended on expiry or return.
 ///    No private API, silent audio or background modes.
+/// 3. Remote notifications (APNs): `registerRemote` asks for a device token only when notifications are already
+///    authorized. The host's AppDelegate forwards the token, registration failures and received remote notifications
+///    here (`didRegister(deviceToken:)`, `didFailToRegister(error:)`, `didReceiveRemote(userInfo:completion:)`).
+///    Tokens reach JS as the remoteToken event (default `hostRemoteToken`), failures as remoteTokenError
+///    (default `hostRemoteTokenError`). Received remote notifications are queued (at most ``maxQueuedRemoteMessages``)
+///    until JS calls `takeRemoteMessages`; the remoteMessage event (default `hostRemoteMessage`) tells a running page
+///    to take them now. A notification received while the app was not running stays queued for the next page.
 @objc(LNKNotifyCenter)
 public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   @objc public static let shared = NotifyCenter()
@@ -28,6 +35,12 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   /// How a remote notification is presented while the app is in the foreground. Default: badge only.
   public var remoteForegroundPresentation: UNNotificationPresentationOptions = [.badge]
 
+  /// How many received remote notifications are kept for `takeRemoteMessages`; the oldest are dropped first.
+  public var maxQueuedRemoteMessages = 32
+
+  /// How long `didReceiveRemote` waits for JS before it calls the system completion handler, in seconds.
+  public var remoteMessageGraceSeconds: TimeInterval = 2
+
   private let lock = NSLock()
   private var started = false
   private var launchPayload: String?
@@ -37,6 +50,8 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   private let monitorQueue = DispatchQueue(label: "io.lynativekit.notify.network")
   private var lastInterfaceSignature = ""
   private var wasSatisfied: Bool?
+  private var deviceToken: String?
+  private var remoteQueue: [[String: Any]] = []
 
   /// Call from `application(_:didFinishLaunchingWithOptions:)` before it returns, so a tap that launched the app is
   /// delivered here too.
@@ -62,6 +77,86 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
     let value = launchPayload ?? ""
     launchPayload = nil
     return value
+  }
+
+  // MARK: remote notifications
+
+  /// The latest device token of this process as lowercase hex, "" when none yet. Kept in memory only.
+  func remoteToken() -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return deviceToken ?? ""
+  }
+
+  /// Call from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
+  @objc public func didRegister(deviceToken data: Data) {
+    let token = data.map { String(format: "%02x", $0) }.joined()
+    guard !token.isEmpty else { return }
+    lock.lock()
+    deviceToken = token
+    lock.unlock()
+    DispatchQueue.main.async {
+      HostPlugins.emit("remoteToken", payload: ["token": token])
+    }
+  }
+
+  /// Call from `application(_:didFailToRegisterForRemoteNotificationsWithError:)`.
+  @objc public func didFailToRegister(error: Error) {
+    let message = String(error.localizedDescription.prefix(200))
+    DispatchQueue.main.async {
+      HostPlugins.emit("remoteTokenError", payload: ["message": message])
+    }
+  }
+
+  /// Call from `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`. Queues the notification's
+  /// fields (userInfo except `aps`, see ``NotifyCenter/remoteData(_:)``) for `takeRemoteMessages`, tells a running
+  /// page, and calls `completion` after ``remoteMessageGraceSeconds`` so JS can act while the app is awake
+  /// (`.newData` when a page is attached, `.noData` otherwise).
+  @objc public func didReceiveRemote(
+    userInfo: [AnyHashable: Any],
+    completion: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    let message: [String: Any] = ["data": Self.remoteData(userInfo)]
+    lock.lock()
+    remoteQueue.append(message)
+    let overflow = remoteQueue.count - max(1, maxQueuedRemoteMessages)
+    if overflow > 0 { remoteQueue.removeFirst(overflow) }
+    lock.unlock()
+    DispatchQueue.main.async {
+      let attached = HostPlugins.lynxView != nil
+      if attached { HostPlugins.emit("remoteMessage", payload: [:]) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + max(0, self.remoteMessageGraceSeconds)) {
+        completion(attached ? .newData : .noData)
+      }
+    }
+  }
+
+  /// Every queued remote notification as a JSON array of `{"data":{…}}`, oldest first; taking them clears the queue.
+  func takeRemoteMessages() -> String {
+    lock.lock()
+    let taken = remoteQueue
+    remoteQueue.removeAll()
+    lock.unlock()
+    guard let raw = try? JSONSerialization.data(withJSONObject: taken), let text = String(data: raw, encoding: .utf8) else {
+      return "[]"
+    }
+    return text
+  }
+
+  /// A remote notification's userInfo fields except `aps`. Strings stay as they are; other values are JSON-encoded
+  /// (a number `5` becomes "5", an object becomes its JSON text); values JSON cannot encode are dropped.
+  static func remoteData(_ info: [AnyHashable: Any]) -> [String: String] {
+    var data: [String: String] = [:]
+    for (k, v) in info {
+      guard let key = k as? String, key != "aps", key != tapKey, !(v is NSNull) else { continue }
+      if let text = v as? String {
+        data[key] = text
+      } else if let raw = try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed]),
+                let text = String(data: raw, encoding: .utf8) {
+        data[key] = text
+      }
+    }
+    return data
   }
 
   // MARK: keep-alive
@@ -193,11 +288,7 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
     let info = request.content.userInfo
     if let tap = info[tapKey] as? String, !tap.isEmpty { return tap }
     guard request.trigger is UNPushNotificationTrigger else { return nil }
-    var data: [String: String] = [:]
-    for (k, v) in info {
-      guard let key = k as? String, key != "aps", !(v is NSNull) else { continue }
-      data[key] = "\(v)"
-    }
+    let data = remoteData(info)
     let envelope: [String: Any] = ["notification": ["id": request.identifier, "action": "default", "data": data]]
     guard let raw = try? JSONSerialization.data(withJSONObject: envelope) else { return nil }
     return String(data: raw, encoding: .utf8)
@@ -221,6 +312,9 @@ public class NotifyModule: NSObject, LynxModule {
       "clearAll": NSStringFromSelector(#selector(clearAll)),
       "playCue": NSStringFromSelector(#selector(playCue(_:vibration:))),
       "keepAlive": NSStringFromSelector(#selector(keepAlive(_:))),
+      "registerRemote": NSStringFromSelector(#selector(registerRemote(_:))),
+      "remoteToken": NSStringFromSelector(#selector(remoteToken(_:))),
+      "takeRemoteMessages": NSStringFromSelector(#selector(takeRemoteMessages(_:))),
     ]
   }
 
@@ -315,6 +409,28 @@ public class NotifyModule: NSObject, LynxModule {
   @objc func playCue(_ sound: NSNumber?, vibration: NSNumber?) {
     if sound?.boolValue == true { AudioServicesPlaySystemSound(1007) }
     if vibration?.boolValue == true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
+  }
+
+  /// Asks APNs for a device token when notifications are already authorized; never prompts. Answers "ok" (the token
+  /// follows as the remoteToken event, or a failure as remoteTokenError) or "denied".
+  @objc func registerRemote(_ callback: LynxCallbackBlock?) {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      guard NotifyModule.describe(settings.authorizationStatus) == "granted" else { callback?("denied"); return }
+      DispatchQueue.main.async {
+        UIApplication.shared.registerForRemoteNotifications()
+        callback?("ok")
+      }
+    }
+  }
+
+  /// The latest device token of this process (lowercase hex), "" when none yet.
+  @objc func remoteToken(_ callback: LynxCallbackBlock?) {
+    callback?(NotifyCenter.shared.remoteToken())
+  }
+
+  /// Every received remote notification not yet taken, as a JSON array of `{"data":{…}}`; taking them clears them.
+  @objc func takeRemoteMessages(_ callback: LynxCallbackBlock?) {
+    callback?(NotifyCenter.shared.takeRemoteMessages())
   }
 
   /// true starts the network watch and background continuity; false stops them.
