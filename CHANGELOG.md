@@ -21,6 +21,7 @@ Adds iOS remote notifications (APNs) to `@lynativekit/notify`. No breaking chang
 ### Changed
 
 - `@lynativekit/notify` iOS: in the `data` of a tapped remote notification, non-string userInfo values are now JSON text (a nested object can be read with `JSON.parse`) instead of their Swift description.
+- `@lynativekit/notify` iOS: `clearAll()` removes only notifications posted by `show` and delivered remote notifications; notifications the host app posts or schedules itself are left alone (same as Android). It used to remove every pending and delivered notification of the app.
 
 ## 0.3.0 - 2026-12-09
 

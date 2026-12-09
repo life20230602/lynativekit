@@ -137,7 +137,7 @@ Notify.clear('order-1042');
 | `takeLaunchPayload()` | `Promise<string>` | `tap` string of the latest tapped notification not yet taken, or `''`. Taking it clears it. |
 | `show(notification)` | `Promise<'ok' \| 'denied' \| 'fail'>` | Shows a local notification. On Android it replaces the notification of the same `groupKey`. |
 | `clear(groupKey)` | `boolean` | Removes the notifications of one group key. |
-| `clearAll()` | `boolean` | Android: removes every notification posted by `show`. iOS: removes all delivered and pending notifications of the app, remote ones included. |
+| `clearAll()` | `boolean` | Removes every notification posted by `show`; on iOS also every delivered remote notification. Notifications the host app posts or schedules itself are left alone. |
 | `playCue(sound, vibration)` | `boolean` | Plays a short foreground sound and/or vibration. |
 | `keepAlive(on)` | `boolean` | Turns keep-alive and network change events on or off. |
 | `onOpen(listener)` | `Unsubscribe` | Subscribes to notification taps. |

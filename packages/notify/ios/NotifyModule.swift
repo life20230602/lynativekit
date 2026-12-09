@@ -28,6 +28,8 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
 
   /// userInfo key that holds the JS payload of a local notification.
   static let tapKey = "hostTap"
+  /// Marks a notification posted by `show`, so `clearAll` leaves the host app's own notifications alone.
+  static let shownKey = "hostShown"
 
   /// How a local notification is presented while the app is in the foreground. Default: not shown.
   public var foregroundPresentation: UNNotificationPresentationOptions = []
@@ -367,7 +369,7 @@ public class NotifyModule: NSObject, LynxModule {
     }
     let id = (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
     let silent = (payload["silent"] as? Bool) ?? false
-    var info: [String: Any] = [:]
+    var info: [String: Any] = [NotifyCenter.shownKey: true]
     if let tap = payload["tap"] as? String, !tap.isEmpty { info[NotifyCenter.tapKey] = tap }
     let content = UNMutableNotificationContent()
     content.title = (payload["title"] as? String) ?? ""
@@ -398,11 +400,16 @@ public class NotifyModule: NSObject, LynxModule {
     }
   }
 
-  /// Removes every delivered and pending notification of the app, remote ones included.
+  /// Removes every delivered notification posted by `show` and every delivered remote notification. Notifications
+  /// the host app schedules itself (pending or delivered) are left alone, as on Android.
   @objc func clearAll() {
     let center = UNUserNotificationCenter.current()
-    center.removeAllPendingNotificationRequests()
-    center.removeAllDeliveredNotifications()
+    center.getDeliveredNotifications { delivered in
+      let ids = delivered.filter {
+        $0.request.trigger is UNPushNotificationTrigger || $0.request.content.userInfo[NotifyCenter.shownKey] != nil
+      }.map { $0.request.identifier }
+      if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
   }
 
   /// A short foreground cue: system sound 1007 and/or a vibration.
