@@ -69,6 +69,36 @@ Without `SPARKLING_METHOD_PODSPEC`, `LynativeKitMedia` is skipped. The Lynx pods
 
 Use this project instead of `pod lib lint`. The lint does not run the host `post_install` hook that raises the Lynx pods' deployment target, so it fails on current Xcode.
 
+## Releasing
+
+All packages share one version number and are released together.
+
+1. Set the new version in every `packages/*/package.json`, including the `@lynativekit/core` dependency of the other packages. The podspecs read their version from `package.json`.
+2. Add a section for the version to `CHANGELOG.md`. List breaking changes first.
+3. Run `npm install` to update `package-lock.json`, run the JavaScript build and the platform checks above, then commit.
+4. Tag the commit and push both:
+
+   ```sh
+   git tag v<version>
+   git push origin main v<version>
+   ```
+
+5. Publish every package:
+
+   ```sh
+   npm publish -ws --access public
+   ```
+
+   The npm account needs two-factor authentication, or a granular access token with read and write access to the `@lynativekit` scope and "bypass two-factor authentication" enabled. If the registry stages the release, approve it on npmjs.com before announcing it.
+
+6. Check that every package shows the new version:
+
+   ```sh
+   npm view @lynativekit/core version
+   ```
+
+A published version cannot be changed or published again. To fix a release, publish a new patch version. To withdraw one, run `npm deprecate @lynativekit/<name>@<version> "<reason>"`.
+
 ## Pull requests
 
 - Keep JS, Android and iOS behavior in line. Document any platform difference in the package README.
