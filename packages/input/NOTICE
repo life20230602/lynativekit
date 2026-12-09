@@ -1,0 +1,12 @@
+@lynativekit/input
+Copyright (c) 2026 lynativekit contributors
+
+This package is MIT licensed (see LICENSE), except for the files listed below, which are derived from
+Apache License 2.0 works and remain under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Each keeps its original copyright header and states that it
+was modified (package and class names, host interface; iOS adds `blur`).
+
+- android/src/main/java/io/lynativekit/input/HostInputView.kt
+  Derived from the Lynx input element. Copyright 2025 The Lynx Authors.
+- ios/HostInput.h, ios/HostInput.m, ios/HostInputColor.h, ios/HostInputColor.m
+  Derived from Sparkling. Copyright 2025 The Sparkling Authors.

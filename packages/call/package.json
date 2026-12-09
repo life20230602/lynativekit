@@ -1,0 +1,57 @@
+{
+  "name": "@lynativekit/call",
+  "version": "0.2.0",
+  "description": "Voice and video calls for Lynx apps on the Agora web SDK inside a system WebView, with an <agora-video> element.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "android/build.gradle.kts",
+    "android/consumer-rules.pro",
+    "android/src",
+    "ios",
+    "LynativeKitCall.podspec",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@lynativekit/core": "0.2.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "tsc -b"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/life20230602/lynativekit.git",
+    "directory": "packages/call"
+  },
+  "homepage": "https://github.com/life20230602/lynativekit/tree/main/packages/call#readme",
+  "bugs": {
+    "url": "https://github.com/life20230602/lynativekit/issues"
+  },
+  "keywords": [
+    "lynx",
+    "lynxjs",
+    "react-lynx",
+    "android",
+    "ios",
+    "webrtc",
+    "agora",
+    "call"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

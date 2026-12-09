@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- showMessage / requestPermission (Android 13+). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- playCue vibration. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- A 3 s self-releasing wake lock while a message notification is posted. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- keepAlive: default-network callback (lost / restored / switched). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- keepAlive: InboxService, the foreground service that keeps receiving messages in the background. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+
+    <application>
+        <service
+            android:name="io.lynativekit.notify.InboxService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging"
+            android:stopWithTask="true" />
+    </application>
+
+</manifest>

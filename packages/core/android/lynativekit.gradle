@@ -1,0 +1,32 @@
+// Includes every installed @lynativekit/* package that has an Android library, as Gradle project :lynativekit-<name>.
+//
+// settings.gradle.kts:
+//     apply(from = "../node_modules/@lynativekit/core/android/lynativekit.gradle")
+// settings.gradle:
+//     apply from: '../node_modules/@lynativekit/core/android/lynativekit.gradle'
+//
+// Only some of the installed packages? Set this before the apply line (core is always included):
+//     extra["lynativekitPackages"] = listOf("notify", "scan")          // Kotlin DSL
+//     ext.lynativekitPackages = ['notify', 'scan']                     // Groovy
+//
+// The included project paths are left in gradle.ext.lynativekitProjects, so the app module can depend on all of them:
+//     dependencies { (gradle.extra["lynativekitProjects"] as List<*>).forEach { implementation(project(it as String)) } }
+
+def scopeDir = buildscript.sourceFile.parentFile.parentFile.parentFile
+def ext = settings.extensions.extraProperties
+def wanted = ext.has('lynativekitPackages') ? (ext.get('lynativekitPackages') as List).collect { it.toString() } : null
+def included = []
+(scopeDir.listFiles() ?: [] as File[]).findAll { it.isDirectory() }.sort { it.name }.each { dir ->
+    def android = new File(dir, 'android')
+    def hasBuild = new File(android, 'build.gradle.kts').isFile() || new File(android, 'build.gradle').isFile()
+    if (!hasBuild) return
+    if (wanted != null && dir.name != 'core' && !wanted.contains(dir.name)) return
+    String path = ":lynativekit-" + dir.name
+    settings.include(path)
+    settings.project(path).projectDir = android
+    included << path
+}
+if (!included.contains(':lynativekit-core')) {
+    throw new GradleException("lynativekit: @lynativekit/core not found next to ${buildscript.sourceFile}")
+}
+gradle.ext.lynativekitProjects = included

@@ -1,0 +1,10 @@
+[versions]
+agp = "7.4.2"
+kotlin = "1.8.10"
+lynxSdk = "4.2.0"
+primjs = "4.2.1"
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-kapt = { id = "org.jetbrains.kotlin.kapt", version.ref = "kotlin" }

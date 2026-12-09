@@ -1,0 +1,31 @@
+{
+  "name": "lynativekit-workspace",
+  "private": true,
+  "description": "Native Lynx plugins for Android and iOS, one npm package per plugin.",
+  "license": "MIT",
+  "workspaces": [
+    "packages/core",
+    "packages/notify",
+    "packages/call",
+    "packages/media",
+    "packages/scan",
+    "packages/exit",
+    "packages/statusbar",
+    "packages/respack",
+    "packages/input",
+    "packages/locate"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "clean": "tsc -b --clean",
+    "pack:dry": "npm pack --dry-run --workspaces"
+  },
+  "devDependencies": {
+    "@lynx-js/types": "^4.4.2",
+    "typescript": "^5.8.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

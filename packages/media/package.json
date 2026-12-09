@@ -1,0 +1,57 @@
+{
+  "name": "@lynativekit/media",
+  "version": "0.2.0",
+  "description": "Album, camera and document pickers, saving and sharing images and text, opening files in other apps for Lynx apps.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "android/build.gradle.kts",
+    "android/consumer-rules.pro",
+    "android/src",
+    "ios",
+    "LynativeKitMedia.podspec",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@lynativekit/core": "0.2.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "tsc -b"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/life20230602/lynativekit.git",
+    "directory": "packages/media"
+  },
+  "homepage": "https://github.com/life20230602/lynativekit/tree/main/packages/media#readme",
+  "bugs": {
+    "url": "https://github.com/life20230602/lynativekit/issues"
+  },
+  "keywords": [
+    "lynx",
+    "lynxjs",
+    "react-lynx",
+    "android",
+    "ios",
+    "media",
+    "picker",
+    "share"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

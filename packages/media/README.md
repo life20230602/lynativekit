@@ -1,0 +1,159 @@
+# @lynativekit/media
+
+Photo, camera and document pickers, image saving and sharing, text sharing, opening downloaded files in other apps, and Ogg/Opus voice decoding for Lynx apps.
+
+The plugin processes only the media the user picked or the data the page already holds. It uploads nothing.
+
+## Platform support
+
+The two platforms expose different APIs:
+
+| Feature | Android (`Media`) | iOS (`MediaMethods`) |
+|---|---|---|
+| Album picker | `pickVisualMedia`, `selectVisualMedia` + `prepareVisualMedia` | `pickAlbum` |
+| Document picker | `pickDocuments` | — |
+| System camera | `captureCamera` | — |
+| Save image | `saveImage` | `saveImage` |
+| Share image | `shareImage` | `shareImage` |
+| Share text as `.txt` | `shareText` | `shareFile` |
+| Open file in another app | `openFile` | `openFile` |
+| Decode Ogg/Opus to WAV | — | `decodeVoice` |
+| Native interface | Lynx module, minSdk 24 | Sparkling methods, iOS 15.0 |
+
+## Installation
+
+```sh
+npm install @lynativekit/media
+```
+
+Projects set up with the [`@lynativekit/core` scripts](../../README.md#installation) include this package automatically. Otherwise include `node_modules/@lynativekit/media/android` as the Gradle project `:lynativekit-media`, and add `pod 'LynativeKitMedia', :path => '../node_modules/@lynativekit/media'`.
+
+The iOS pod depends on `SparklingMethod/Core`, which is not on the CocoaPods trunk. Add it to the same target with `:podspec`, or exclude this package with `use_lynativekit!(except: %w[media])`.
+
+## Setup
+
+### Android
+
+Call `MediaPlugin.install()` in `Application.onCreate`, after Lynx is initialized. System pickers are launched through the Activity's `ActivityResultRegistry`, so the host does not forward results.
+
+| Property | Default | Description |
+|---|---|---|
+| `MediaPlugin.fileProviderAuthority` | `null` | Use the host's own FileProvider. Its paths must cover `cache/share`, `cache/open` and `files/picked`. `null` uses the plugin's provider, `${applicationId}.lynativekit.media`. |
+| `MediaPlugin.maxCameraVideoSeconds` | `15` | Longest camera recording. One extra second is accepted when checking. |
+
+The library manifest declares `CAMERA`, `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion` 28), `<queries>` for `VIEW` (`*/*`), `IMAGE_CAPTURE` and `VIDEO_CAPTURE`, and the FileProvider `io.lynativekit.media.MediaFileProvider`.
+
+### iOS
+
+Reference each method class once, then register Sparkling methods. Set `HostPlugins.names` first if you renamed any method.
+
+```swift
+_ = PickAlbumMethod.self
+_ = SaveImageMethod.self
+_ = ShareImageMethod.self
+_ = ShareFileMethod.self
+_ = OpenFileMethod.self
+_ = DecodeVoiceMethod.self
+MethodRegistry.autoRegisterGlobalMethods()
+```
+
+Add `NSPhotoLibraryAddUsageDescription` to Info.plist for `saveImage`. `pickAlbum` uses PHPicker and needs no photo library permission.
+
+## Usage
+
+```ts
+import { Media, MediaMethods, dataUrl, sparklingOk } from '@lynativekit/media';
+
+// Android
+const result = await Media.pickVisualMedia('all', 9);
+if (!result.cancelled) {
+  for (const asset of result.assets ?? []) console.log(asset.uri, asset.size);
+}
+await Media.saveImage(base64, 'image/png');
+
+// iOS
+const response = await MediaMethods.pickAlbum({ maxCount: 9, mediaTypes: [1, 2] });
+if (sparklingOk(response)) console.log(response.data?.tempFiles);
+await MediaMethods.saveImage(dataUrl(base64, 'image/png'));
+```
+
+## API
+
+### Android: `Media`
+
+| Function | Returns | Description |
+|---|---|---|
+| `isAvailable()` | `boolean` | Whether the host registered the module. |
+| `has(method)` | `boolean` | Whether the host has a given method. |
+| `pickVisualMedia(mode, maxCount)` | `Promise<PickResult>` | System photo picker. Copies, orients and compresses in one step. `mode`: `'image'`, `'video'` or `'all'`. |
+| `selectVisualMedia(mode, maxCount)` | `Promise<PickResult>` | Two-step picking, step 1. Returns metadata and `selectionId` as soon as the picker closes. |
+| `prepareVisualMedia(selectionId, preview)` | `Promise<PickedAsset>` | Step 2. `preview: true` returns only a small cover and duration. `false` copies, orients and compresses. |
+| `pickDocuments(multiple)` | `Promise<PickResult>` | System document picker. |
+| `captureCamera(mode)` | `Promise<PickResult>` | System camera. `'video'` records, `'photo'` takes a picture. |
+| `saveImage(base64, mime)` | `Promise<0 \| -1 \| -2>` | Saves to the gallery. `-2`: no storage permission (Android 9 and earlier). |
+| `shareImage(base64, mime)` | `Promise<0 \| -1>` | Opens the share sheet with the image. |
+| `shareText(name, text)` | `Promise<0 \| -1>` | Writes a `.txt` file and opens the share sheet. `name` must match `[A-Za-z0-9._-]{1,80}.txt`. Text is limited to 8 Mi characters. |
+| `openFile(path, mime, name)` | `Promise<'ok' \| 'no-app' \| 'bad-path' \| 'fail'>` | Opens a local file with another app. |
+
+`base64` may include a `data:` prefix.
+
+`PickResult`: `{ cancelled?, permissionDenied?, tooLong?, error?, assets?: PickedAsset[] }`.
+
+`PickedAsset`: `selectionId`, `uri`, `name`, `mimeType`, `size`, `width`, `height`, `coverBase64`, `seconds`, `originUri`, `originSize`, `overLimit` (`'limit'`, `'unread'` or `'empty'`), `error`. Fields the host could not read are absent.
+
+Processing:
+
+- Picked files are copied into the app's private `files/picked` directory. Empty files and files over the size limit are rejected before copying and reported with `overLimit`.
+- Images are rotated according to EXIF and scaled to a long edge of 1920 px. Long screenshots keep more detail, PNG and GIF pass through, and small images are unchanged. The unscaled original is kept as `originUri`.
+- Videos are transcoded to 720p H.264 with the system MediaCodec. The first frame becomes the cover.
+- If the system Photo Picker is unavailable, the plugin falls back to `ACTION_GET_CONTENT`. If a system screen never returns a result, the request resolves as cancelled when the app returns to the foreground.
+
+`openFile` accepts only existing files under `filesDir` or `cacheDir` after resolving symbolic links. A file ending in `.b64` is decoded from Base64 first. The plugin copies the file to `cache/open/<random>/<sanitized name>`, deletes the previous copy, and offers it with `ACTION_VIEW` and a read grant.
+
+### iOS: `MediaMethods`
+
+Each method resolves with a `SparklingResponse` and never rejects. `code` 1 means success. On failure, read the message with `sparklingMessage(response)`.
+
+| Function | Result | Description |
+|---|---|---|
+| `pickAlbum(params)` | `data.tempFiles: AlbumTempFile[]` | PHPicker album picker. |
+| `saveImage(payload)` | — | Saves a data URL or Base64 image to the photo library with its original bytes. |
+| `shareImage(payload)` | — | Opens the share sheet with an image. |
+| `shareFile(name, text)` | — | Writes a `.txt` file under `tmp/share/` and opens the share sheet. Same name rule as `shareText`. |
+| `openFile(path, mime, name)` | `data.result` | Opens a file under Documents, Library/Caches or tmp with another app. |
+| `decodeVoice(path)` | `data.path` | Decodes a downloaded Ogg/Opus file to a WAV file in the same directory. |
+
+`PickAlbumParams`:
+
+| Field | Type | Description |
+|---|---|---|
+| `maxCount` | `number` | Maximum number of items. Default 1. |
+| `mediaTypes` | `number[]` | `1` images, `2` videos. Default images only. |
+| `compressionQuality` | `number` | JPEG quality, 0 to 1. Default 0.8. |
+| `thumbnailMaxPixelSize` | `number` | When greater than 0, returns only a JPEG within this long edge. |
+| `needBase64Data` | `boolean` | Include Base64 data. |
+| `asFiles` | `boolean` | Return original files without processing. |
+| `deferVideoExport` | `boolean` | Return videos before transcoding. Each entry then carries a `videoSelection` value. |
+| `prepareVideo` | `string` | A `videoSelection` value from a deferred pick. Transcodes that video instead of showing the picker. |
+
+`AlbumTempFile`: `mediaType` (1 image, 2 video), `tempFilePath`, `tempFileAbsolutePath`, `name`, `fileName`, `mimeType`, `size`, `width`, `height`, `coverBase64`, `seconds`, `originTempFilePath`, `overLimit`.
+
+Failure messages: `'cancelled'` when the user dismisses a share sheet, and `'no-app'`, `'bad-path'` or `'fail'` for `openFile`. `openFile` copies the file to `tmp/open/<random>/<sanitized name>`, deletes the previous copy, and shows the "Open in" menu, falling back to the options menu.
+
+### Helpers
+
+| Export | Description |
+|---|---|
+| `dataUrl(base64, mime)` | Builds a data URL. Returns the input unchanged when it already is one. |
+| `isCancelled(response)` | `true` when the failure message is `'cancelled'`. |
+| `sparklingOk`, `sparklingMessage` | Re-exported from `@lynativekit/core`. |
+
+## Native module
+
+Android: default name `HostMedia`, code `module.media`. Method codes: `media.*`.
+
+iOS: Sparkling methods with codes `method.pickAlbum`, `method.saveImage`, `method.shareImage`, `method.shareFile`, `method.openFile` and `method.decodeVoice`. Default names: `host.pickAlbum`, `host.saveImage`, `host.shareImage`, `host.shareFile`, `host.openFile`, `host.decodeVoice`.
+
+## License
+
+MIT

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- captureCamera: once an app declares CAMERA, the system camera intent needs it granted. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- saveImage before Android 10 only. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <queries>
+        <!-- openFile: check that some app can view the file (Android 11+ must declare it to see one). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <!-- captureCamera -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
+
+    <application>
+        <!-- Own subclass and authority so it never clashes with the host's FileProvider. -->
+        <provider
+            android:name="io.lynativekit.media.MediaFileProvider"
+            android:authorities="${applicationId}.lynativekit.media"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lynativekit_media_paths" />
+        </provider>
+    </application>
+
+</manifest>

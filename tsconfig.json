@@ -1,0 +1,35 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/notify"
+    },
+    {
+      "path": "packages/call"
+    },
+    {
+      "path": "packages/media"
+    },
+    {
+      "path": "packages/scan"
+    },
+    {
+      "path": "packages/exit"
+    },
+    {
+      "path": "packages/statusbar"
+    },
+    {
+      "path": "packages/respack"
+    },
+    {
+      "path": "packages/input"
+    },
+    {
+      "path": "packages/locate"
+    }
+  ]
+}

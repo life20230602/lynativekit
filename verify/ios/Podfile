@@ -1,0 +1,41 @@
+# Verification only: builds every plugin pod against Lynx 4.2.0 in an empty app.
+# SparklingMethod (needed by LynativeKitMedia) is not on trunk; point SPARKLING_METHOD_PODSPEC at the
+# SparklingMethod.podspec.json your host already uses, or the media pod is skipped.
+source 'https://cdn.cocoapods.org/'
+source 'https://github.com/lynx-family/Specs.git'
+
+platform :ios, '15.0'
+install! 'cocoapods', :warn_for_unused_master_specs_repo => false, :generate_multiple_pod_projects => true
+
+# Same setup as a typical Lynx 4.2 host: modular headers, static libraries, Lynx's own warnings silenced.
+use_modular_headers!
+inhibit_all_warnings!
+
+require_relative '../../node_modules/@lynativekit/core/lynativekit'
+
+sparkling_method = ENV['SPARKLING_METHOD_PODSPEC']
+
+target 'VerifyHost' do
+  pod 'Lynx', '4.2.0', :subspecs => ['Framework']
+  pod 'LynxBase', '4.2.0'
+  pod 'LynxServiceAPI', '4.2.0'
+  pod 'PrimJS', '4.2.1', :subspecs => ['quickjs', 'napi']
+  # Same as a host that installed the npm packages.
+  if sparkling_method && !sparkling_method.empty?
+    pod 'SparklingMethod', :podspec => sparkling_method, :subspecs => ['Core']
+    use_lynativekit!
+  else
+    use_lynativekit!(except: %w[media])
+  end
+end
+
+post_install do |installer|
+  # Current Xcode refuses deployment targets below 15.0 (Lynx pods declare 9.0 / 10.0).
+  installer.generated_projects.each do |project|
+    project.targets.each do |t|
+      t.build_configurations.each do |config|
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+      end
+    end
+  end
+end
