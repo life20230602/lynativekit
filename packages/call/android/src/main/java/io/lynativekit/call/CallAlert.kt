@@ -21,10 +21,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Android 音视频通话未接通阶段的响铃、去电回铃音与来电震动控制器。
- * - `incoming`：被叫来电未接听时播放系统来电铃声（失败回退内置合成铃声）并按来电节奏持续震动；
- * - `outgoing`：主叫呼叫等待对方接听时播放标准双频回铃音（440Hz + 480Hz，响 1 秒停 3 秒循环）；
- * - `off`：接通、拒接、取消或挂断时立即停止所有铃声与震动。
+ * Alert tones before a call connects:
+ * - `incoming`: the system ringtone (a built-in synthesized chime when none is set) and a ringing vibration pattern;
+ * - `outgoing`: the standard dual-tone ringback (440 Hz + 480 Hz, 1 s on, 3 s off, repeating);
+ * - `off`: stops every tone and vibration at once (answered, declined, cancelled or hung up).
  */
 object CallAlert {
     // MediaPlayer delivers hardware routing callbacks on the looper that created it.
@@ -84,11 +84,11 @@ object CallAlert {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
 
-        // 非完全静音模式下启动来电节奏震动
+        // Vibrate unless the ringer is fully silent.
         if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
             startVibration(context)
         }
-        // 仅在响铃模式下播放声音（震动/静音模式不外放铃声）
+        // Play sound only in normal ringer mode (not in vibrate or silent mode).
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -224,7 +224,7 @@ object CallAlert {
         return file
     }
 
-    /** 生成标准双频去电回铃音（16kHz 16-bit 单声道：440Hz + 480Hz 响 1.0 秒 + 静音 3.0 秒）。 */
+    /** Standard dual-tone ringback (16 kHz, 16-bit mono: 440 Hz + 480 Hz for 1.0 s, then 3.0 s of silence). */
     private fun buildOutgoingRingbackWav(): ByteArray {
         val sampleRate = 16000
         val totalSeconds = 4.0
@@ -245,7 +245,7 @@ object CallAlert {
         return encodePcm16MonoWav(sampleRate, pcm)
     }
 
-    /** 生成柔和双音来电兜底铃声（当真机未设置系统铃声时使用）。 */
+    /** A soft two-note chime, used when the device has no system ringtone. */
     private fun buildIncomingChimeWav(): ByteArray {
         val sampleRate = 16000
         val totalSamples = sampleRate * 3

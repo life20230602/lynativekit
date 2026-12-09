@@ -5,7 +5,7 @@ package = JSON.parse(File.read(File.join(__dir__, 'package.json')))
 Pod::Spec.new do |s|
   s.name = 'LynativeKitNotify'
   s.version = package['version']
-  s.summary = 'Message notifications, launch payload, network watch and background continuity.'
+  s.summary = 'Local notifications, launch payload, network watch and background continuity.'
   s.description = 'Part of lynativekit: native Lynx plugins whose JS contract is documented in README.md (npm package @lynativekit/notify).'
   s.homepage = 'https://github.com/life20230602/lynativekit'
   s.license = { :type => 'MIT', :file => 'LICENSE' }

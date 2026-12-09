@@ -3,13 +3,13 @@ package io.lynativekit.core
 import org.json.JSONObject
 
 /**
- * The names the business JS and the host agree on: native module names, their method names, global event names,
- * iOS Sparkling method names, JS globals and node ids. Keys are the neutral codes of `host-names.json`
+ * The names the app's JS and the host agree on: native module names, their method names, global event names,
+ * iOS Sparkling method names and node ids. Keys are the neutral codes of `host-names.json`
  * (`module.notify`, `event.back`, ...); values are what this host actually registers.
  *
  * Only module names and event names change anything on Android: a `@LynxMethod` is exposed under its Kotlin
- * function name, so the method entries (`notify.showMessage`, ...) must keep their default values in a product
- * table. The table is still parsed whole so one JSON file serves the JS build and both hosts.
+ * function name, so the method entries (`notify.show`, ...) must keep their default values in any
+ * custom table. The table is still parsed whole so one JSON file serves the JS build and both hosts.
  */
 class HostNames private constructor(private val table: Map<String, String>) {
     /** The name for [code]; falls back to the default table, then to the code itself. */
@@ -30,10 +30,9 @@ class HostNames private constructor(private val table: Map<String, String>) {
         /** The neutral defaults, identical to `host-names.example.json`. */
         val DEFAULTS: Map<String, String> = linkedMapOf(
             "module.notify" to "HostNotify",
-            "notify.showMessage" to "showMessage",
-            "notify.clearMessageChannel" to "clearMessageChannel",
-            "notify.clearFriendRequests" to "clearFriendRequests",
-            "notify.clearAllMessages" to "clearAllMessages",
+            "notify.show" to "show",
+            "notify.clear" to "clear",
+            "notify.clearAll" to "clearAll",
             "notify.playCue" to "playCue",
             "notify.keepAlive" to "keepAlive",
             "notify.permissionState" to "permissionState",
@@ -101,9 +100,6 @@ class HostNames private constructor(private val table: Map<String, String>) {
             "method.shareFile" to "host.shareFile",
             "method.openFile" to "host.openFile",
             "method.decodeVoice" to "host.decodeVoice",
-            "global.shared" to "__hostShared",
-            "global.resBase" to "__hostResBase",
-            "global.resLoaded" to "__hostResLoaded",
             "node.imeCloser" to "host-ime-closer",
         )
 

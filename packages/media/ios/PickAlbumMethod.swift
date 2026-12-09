@@ -1,10 +1,11 @@
 // Sparkling method pickAlbum (default `host.pickAlbum`): system PHPicker multi-select with preprocessing.
 // 1. PHPickerViewController, up to `count` images / videos, no full photo-library permission needed;
-// 2. images are decoded with ImageIO downsampling (avoids OOM with several 48MP originals), compressed (long edge
-//    <= 1920px, long screenshots kept readable, never larger than the source), the original (<= 20MB) kept at
-//    originTempFilePath for "original image", plus a 200px coverBase64;
+// 2. images are decoded with ImageIO downsampling (avoids OOM with several 48MP originals) and compressed (long edge
+//    up to `PickAlbumMethod.imageMaxLongEdge`, long screenshots kept readable, never larger than the source); the
+//    original (up to `PickAlbumMethod.maxFileBytes`) is kept at originTempFilePath, plus a small coverBase64;
 // 3. videos get an orientation-corrected first-frame coverBase64, exact seconds, and an AVAssetExportSession
 //    H.264 MP4 (network optimized).
+// Limits and quality settings are the static properties of `PickAlbumMethod`; set them before the first call.
 
 import AVFoundation
 import Foundation
@@ -17,13 +18,13 @@ import UniformTypeIdentifiers
 
 @objc(LNKPickAlbumMethodParamModel)
 public class PickAlbumMethodParamModel: SPKMethodModel {
-    /// 最多可选几张，系统选择器上限随之变化。
+    /// Most items the picker allows.
     @objc public var maxCount: Int = 1
-    /// 1 图片，2 视频，与官方 mediaTypes 一致。缺省只选图片。
+    /// 1 images, 2 videos (same values as the stock mediaTypes). Default: images only.
     @objc public var mediaTypes: [Int]?
-    /// 图片转 JPEG 的质量，0–1。
+    /// JPEG quality of re-encoded images, 0 to 1.
     @objc public var compressionQuality: CGFloat = 0.8
-    /// 单图头像只返回这个长边以内的 JPEG，不复制原图。
+    /// When greater than 0, return only a JPEG within this long edge (for example an avatar), without the original.
     @objc public var thumbnailMaxPixelSize: Int = 0
     @objc public var needBase64Data: Bool = false
     @objc public var asFiles: Bool = false
@@ -56,7 +57,7 @@ public class PickAlbumMethodResultModel: SPKMethodModel {
         return ["tempFiles": "tempFiles"]
     }
 
-    /// 嵌套对象过不了 Lynx 桥，直接返回字典。
+    /// Nested models do not cross the Lynx bridge, so the result is a plain dictionary.
     public override func toDict() throws -> [String: Any]? {
         return ["tempFiles": tempFiles ?? []]
     }
@@ -65,6 +66,23 @@ public class PickAlbumMethodResultModel: SPKMethodModel {
 @objc(LNKPickAlbumMethod)
 public class PickAlbumMethod: PipeMethod {
     private static var activePicker: PickAlbumPicker?
+
+    /// Largest file returned, in bytes. Larger results are reported with `overLimit: "unread"`.
+    @objc public static var maxFileBytes = 20 * 1024 * 1024
+    /// Picked files of this size or larger are rejected before copying with `overLimit: "limit"`.
+    @objc public static var maxSourceBytes = 500 * 1024 * 1024
+    /// Processed images are scaled down to this long edge (pixels).
+    @objc public static var imageMaxLongEdge = 1920
+    /// Long images (long edge more than 2.6 times the short edge) fit this short edge by `longImageMaxLongEdge`.
+    @objc public static var longImageMaxShortEdge = 1280
+    @objc public static var longImageMaxLongEdge = 4096
+    /// JPEG and PNG images up to this size that need no rotation or scaling are returned unchanged.
+    @objc public static var imagePassthroughBytes = 260 * 1024
+    /// MP4 videos up to this size are returned without exporting.
+    @objc public static var videoPassthroughBytes = 3 * 1024 * 1024
+    /// AVAssetExportSession preset for videos. nil picks by duration: 1280x720 up to 45 s, 960x540 up to 110 s,
+    /// medium quality beyond; an export over `maxFileBytes` is retried with medium quality.
+    @objc public static var videoExportPreset: String?
 
     public override var methodName: String { Self.methodName() }
     public override class func methodName() -> String { HostPlugins.names.method("pickAlbum") }
@@ -108,10 +126,11 @@ public class PickAlbumMethod: PipeMethod {
 }
 
 private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
-    private static let maxSendBytes = 20 * 1024 * 1024
-    private static let maxFileLimitBytes = 500 * 1024 * 1024
-    private static let videoPassthroughBytes = 3 * 1024 * 1024
-    private static let smallImagePassthroughBytes = 260 * 1024
+    private static var maxSendBytes: Int { PickAlbumMethod.maxFileBytes }
+    private static var maxFileLimitBytes: Int { PickAlbumMethod.maxSourceBytes }
+    private static var videoPassthroughBytes: Int { PickAlbumMethod.videoPassthroughBytes }
+    private static var smallImagePassthroughBytes: Int { PickAlbumMethod.imagePassthroughBytes }
+    private static let tempPrefix = "lnk_pick_"
     private static let workerQueue = DispatchQueue(label: "io.lynativekit.media.album", qos: .userInitiated, attributes: .concurrent)
 
     private let params: PickAlbumMethodParamModel
@@ -150,7 +169,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
             var files = [[String: Any]?](repeating: nil, count: providers.count)
             let group = DispatchGroup()
             let lock = NSLock()
-            // 限制最多 2 路并发解码/导出，防止 9 张高像素照片或视频同时占满内存。
+            // At most two decodes or exports at a time, so many large photos or videos do not exhaust memory.
             let semaphore = DispatchSemaphore(value: 2)
 
             for (index, provider) in providers.enumerated() {
@@ -202,7 +221,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return }
-        for item in items where item.lastPathComponent.hasPrefix("chat_pick_") {
+        for item in items where item.lastPathComponent.hasPrefix(tempPrefix) {
             if let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                modified < cutoff {
                 try? FileManager.default.removeItem(at: item)
@@ -226,7 +245,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
         }
     }
 
-    // A file message uses the selected representation, including the original container and metadata.
+    // asFiles: the selected representation as it is, with its original container and metadata.
     private func loadOriginalFile(_ provider: NSItemProvider, done: @escaping ([String: Any]?) -> Void) {
         let isVideo = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
         let type = isVideo ? UTType.movie : .image
@@ -247,7 +266,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                 return
             }
             let target = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("chat_pick_file_\(UUID().uuidString)").appendingPathExtension(ext)
+                .appendingPathComponent("\(Self.tempPrefix)file_\(UUID().uuidString)").appendingPathExtension(ext)
             do {
                 try Self.copySelection(at: url, to: target)
                 done(["mediaType": kind, "tempFileAbsolutePath": target.path, "name": name, "mimeType": mime, "size": size])
@@ -286,7 +305,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
             }
 
             let rawTarget = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("chat_pick_raw_\(UUID().uuidString).\(suffix)")
+                .appendingPathComponent("\(Self.tempPrefix)raw_\(UUID().uuidString).\(suffix)")
             do {
                 try Self.copySelection(at: url, to: rawTarget)
             } catch {
@@ -315,11 +334,11 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
         }
     }
 
-    // Only a temporary video created by this picker can be prepared. A retained
-    // selection stays playable and can be prepared again if an upload is retried.
+    // Only a temporary video created by this picker can be prepared. The selection is kept, so it stays playable and
+    // can be prepared again.
     static func prepareSelectedVideo(_ selection: String, done: @escaping ([String: Any]?) -> Void) {
         let parts = selection.split(separator: ".", omittingEmptySubsequences: false)
-        let prefix = "chat_pick_raw_"
+        let prefix = "\(tempPrefix)raw_"
         guard parts.count == 2, parts[0].hasPrefix(prefix),
               UUID(uuidString: String(parts[0].dropFirst(prefix.count))) != nil,
               (1...10).contains(parts[1].count), parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
@@ -352,7 +371,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
             let outName: String
             if mime == "video/mp4" && !baseName.lowercased().hasSuffix(".mp4") {
                 let stem = (baseName as NSString).deletingPathExtension
-                outName = stem.isEmpty ? "视频.mp4" : "\(stem).mp4"
+                outName = stem.isEmpty ? "video.mp4" : "\(stem).mp4"
             } else {
                 outName = baseName
             }
@@ -376,7 +395,9 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
         }
 
         let primaryPreset: String
-        if seconds > 110 {
+        if let preset = PickAlbumMethod.videoExportPreset, !preset.isEmpty {
+            primaryPreset = preset
+        } else if seconds > 110 {
             primaryPreset = AVAssetExportPresetMediumQuality
         } else if seconds > 45 {
             primaryPreset = AVAssetExportPreset960x540
@@ -425,7 +446,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
             return
         }
         let target = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("chat_pick_vid_\(UUID().uuidString).mp4")
+            .appendingPathComponent("\(Self.tempPrefix)vid_\(UUID().uuidString).mp4")
         try? FileManager.default.removeItem(at: target)
         session.outputURL = target
         session.outputFileType = .mp4
@@ -453,7 +474,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
     private func loadImage(_ provider: NSItemProvider, done: @escaping ([String: Any]?) -> Void) {
         let quality = params.compressionQuality > 0 ? min(1, params.compressionQuality) : 0.78
         if params.thumbnailMaxPixelSize > 0 {
-            let pixels = min(1920, params.thumbnailMaxPixelSize)
+            let pixels = min(PickAlbumMethod.imageMaxLongEdge, params.thumbnailMaxPixelSize)
             func finish(_ image: UIImage?) {
                 guard let data = image?.jpegData(compressionQuality: quality), !data.isEmpty else { done(nil); return }
                 done(["mediaType": 1, "mimeType": "image/jpeg", "base64Data": data.base64EncodedString()])
@@ -492,14 +513,14 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                     return
                 }
 
-                // GIF 动图保留原始多帧文件，不压成静态 JPEG。
+                // GIFs keep the original multi-frame file instead of becoming a still JPEG.
                 if ext == "gif" || provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) {
                     if rawSize > Self.maxSendBytes {
                         done(Self.overLimitEntry(mediaType: 1, name: baseName, mimeType: "image/gif", size: rawSize, reason: "unread"))
                         return
                     }
                     let gifTarget = URL(fileURLWithPath: NSTemporaryDirectory())
-                        .appendingPathComponent("chat_pick_gif_\(UUID().uuidString).gif")
+                        .appendingPathComponent("\(Self.tempPrefix)gif_\(UUID().uuidString).gif")
                     do {
                         try Self.copySelection(at: url, to: gifTarget)
                     } catch {
@@ -529,7 +550,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                 var originTarget: URL?
                 if rawSize <= Self.maxSendBytes {
                     let orig = URL(fileURLWithPath: NSTemporaryDirectory())
-                        .appendingPathComponent("chat_pick_orig_\(UUID().uuidString).\(ext.isEmpty ? "jpg" : ext)")
+                        .appendingPathComponent("\(Self.tempPrefix)orig_\(UUID().uuidString).\(ext.isEmpty ? "jpg" : ext)")
                     if (try? Self.copySelection(at: url, to: orig)) != nil {
                         originTarget = orig
                     }
@@ -552,14 +573,16 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                 let longSide = max(dispW, dispH)
                 let shortSide = max(1, min(dispW, dispH))
                 let isLongStrip = longSide > shortSide * 2.6
+                let maxLongEdge = CGFloat(max(1, PickAlbumMethod.imageMaxLongEdge))
                 let maxPixel: Int
                 if longSide <= 0 {
-                    maxPixel = 1920
+                    maxPixel = Int(maxLongEdge)
                 } else if isLongStrip {
-                    let scale = min(1.0, min(1280.0 / shortSide, 4096.0 / longSide))
+                    let scale = min(1.0, min(CGFloat(PickAlbumMethod.longImageMaxShortEdge) / shortSide,
+                                             CGFloat(PickAlbumMethod.longImageMaxLongEdge) / longSide))
                     maxPixel = max(1, Int(round(longSide * scale)))
                 } else {
-                    maxPixel = max(1, Int(min(1920.0, longSide)))
+                    maxPixel = max(1, Int(min(maxLongEdge, longSide)))
                 }
 
                 let thumbOpts: [CFString: Any] = [
@@ -595,7 +618,7 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                         } else {
                             let outExt = keepPng ? "png" : "jpg"
                             let cmpTarget = URL(fileURLWithPath: NSTemporaryDirectory())
-                                .appendingPathComponent("chat_pick_cmp_\(UUID().uuidString).\(outExt)")
+                                .appendingPathComponent("\(Self.tempPrefix)cmp_\(UUID().uuidString).\(outExt)")
                             if (try? data.write(to: cmpTarget, options: .atomic)) != nil {
                                 finalURL = cmpTarget
                                 finalMime = keepPng ? "image/png" : "image/jpeg"
@@ -660,13 +683,13 @@ private final class PickAlbumPicker: NSObject, PHPickerViewControllerDelegate {
                 done(nil)
                 return
             }
-            let scaled = Self.scaleDownUIImage(image, maxLongSide: 1920)
+            let scaled = Self.scaleDownUIImage(image, maxLongSide: CGFloat(max(1, PickAlbumMethod.imageMaxLongEdge)))
             guard let data = scaled.jpegData(compressionQuality: quality), data.count <= Self.maxSendBytes else {
                 done(nil)
                 return
             }
             let target = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("chat_pick_cmp_\(UUID().uuidString).jpg")
+                .appendingPathComponent("\(Self.tempPrefix)cmp_\(UUID().uuidString).jpg")
             do {
                 try data.write(to: target, options: .atomic)
             } catch {

@@ -10,10 +10,10 @@ Native `<input>` and `<textarea>` elements for Lynx that add `blur`, `setValue`,
 | `<textarea>` | — | ✓ |
 | `focus`, `blur`, `setValue` | ✓ | ✓ |
 | `setSelectionRange` | ✓ | `<input>` only |
-| `type="password"` | Masked text | Keyboard type only. Text is not masked. |
+| `type="password"` | Masked text | Keyboard type only by default. Masked when `LNKInput.nativeSecureTextEntry` is `YES`. |
 | Transparent caret | ✓ | ✓ |
 
-On iOS, `type="password"` keeps `secureTextEntry` off. Draw your own mask over a transparent text layer.
+On iOS, `type="password"` keeps `secureTextEntry` off by default, so you can draw your own mask over a transparent text layer. Set `LNKInput.nativeSecureTextEntry = YES` (Swift: `LNKInput.nativeSecureTextEntry = true`) before inputs are created to use the native secure text entry instead.
 
 ## Installation
 

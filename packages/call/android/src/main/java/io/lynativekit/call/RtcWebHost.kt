@@ -38,12 +38,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 基于兼容 WebRTC 的系统 Android WebView + 业务包静态资源 `agora-rtc-sdk-ng.min.js` 承载通话媒体：
- * - 不依赖声网原生 SDK（APK 里没有 `libagora*.so`）；
- * - 通过拦截虚拟安全源 `https://rtc-host.invalid/` 在本地提供 HTML 控制器与业务包里的 Web SDK
- *   （经 core 的 HostPlugins.readBundleFile 读：先读已登记的读取器，如 resPack 插件的已封存版本，再读 APK assets）；
- * - 由 `WebChromeClient.onPermissionRequest` 结合系统麦克风/相机运行时授权放行 WebRTC 采集；
- * - 单实例 `WebView` 在语音驻留容器、本端预览与对端全屏+本端画中画之间平滑切换。
+ * Call media in the system Android WebView (WebRTC) running the Agora web SDK `agora-rtc-sdk-ng.min.js`:
+ * - no native Agora SDK is linked (no `libagora*.so` in the APK);
+ * - the HTML controller and the web SDK are served locally by intercepting the virtual secure origin
+ *   `https://rtc-host.invalid/` (the SDK is read with core's HostPlugins.readBundleFile: registered readers first,
+ *   such as the resPack plugin's sealed version, then the APK assets);
+ * - `WebChromeClient.onPermissionRequest` grants WebRTC capture only when the runtime microphone / camera
+ *   permission is already granted;
+ * - one `WebView` moves between the hidden voice container, the local preview and remote full screen with local
+ *   picture-in-picture.
  */
 internal object RtcWebHost {
     private const val TAG = "RtcWebView"
@@ -73,7 +76,7 @@ internal object RtcWebHost {
         override fun onTouchEvent(event: MotionEvent?): Boolean = false
 
         override fun onWindowVisibilityChanged(visibility: Int) {
-            // 通话进行中退后台（配合 CallService）时保持 WebRTC 音频与心跳不被挂起。
+            // While a call runs in the background (with CallService), keep WebRTC audio and timers from being suspended.
             super.onWindowVisibilityChanged(if (isActive() && visibility != View.VISIBLE) View.VISIBLE else visibility)
         }
     }
@@ -428,7 +431,7 @@ internal object RtcWebHost {
                 val script = "window.__hostRtc && window.__hostRtc.invoke($reqId, $methodQuoted, $argsLiteral);"
                 session.webView.evaluateJavascript(script) { result ->
                     if (result == "null" || result == null) {
-                        // 如果 SDK 脚本加载失败导致 __hostRtc 不存在，立即返回错误而非悬挂回调。
+                        // When the SDK script failed to load, __hostRtc does not exist: fail now instead of leaving the callback hanging.
                         session.webView.evaluateJavascript("Boolean(window.__hostRtc)") { exists ->
                             if (exists != "true") {
                                 session.callbacks.remove(reqId)?.invoke(false, -4, "sdk_not_loaded")
@@ -1110,7 +1113,7 @@ internal object RtcWebHost {
           applyLayout();
           sendEvent({ type: 'localVideoState', state: 1, reason: 0 });
         } catch (_) {
-          // 允许无摄像头模拟器降级继续建立通话，与原生 startPreview 行为对齐。
+          // Devices without a camera (emulators) still join, as the native startPreview did.
           sendEvent({ type: 'localVideoState', state: 3, reason: 4 });
         }
       } else {

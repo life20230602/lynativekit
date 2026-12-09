@@ -27,7 +27,7 @@ The Android library uses kapt, so the host build must be able to resolve `org.je
 
 ### Web SDK file
 
-The business bundle must contain the Agora Web SDK at `static/rtc/agora-rtc-sdk-ng.min.js`. Version 4.24.10 is tested. The plugin reads it with `HostPlugins.readBundleFile`: registered readers first (for example the active `@lynativekit/respack` version), then the Android APK assets or the iOS `LynxResources/` folder. Change the path with `CallPlugin.sdkPath`.
+The app's Lynx bundle must contain the Agora Web SDK at `static/rtc/agora-rtc-sdk-ng.min.js`. Version 4.24.10 is tested. The plugin reads it with `HostPlugins.readBundleFile`: registered readers first (for example the active `@lynativekit/respack` version), then the Android APK assets or the iOS `LynxResources/` folder. Change the path with `CallPlugin.sdkPath`.
 
 ### Android
 
@@ -35,7 +35,14 @@ The business bundle must contain the Agora Web SDK at `static/rtc/agora-rtc-sdk-
 2. Add the `<agora-video>` element to the LynxView: `LynxViewBuilder().addBehaviors(CallPlugin.behaviors())`.
 3. Request `RECORD_AUDIO`, and `CAMERA` for video calls, before joining. The WebView receives capture access only for the virtual origin and only after the system grant.
 
-Optional settings: `CallPlugin.sdkPath`, `serviceChannelName`, `serviceText`, `smallIconRes` (notification of the call foreground service).
+Optional settings:
+
+| Property | Default | Description |
+|---|---|---|
+| `CallPlugin.sdkPath` | `static/rtc/agora-rtc-sdk-ng.min.js` | Path of the Agora Web SDK inside the app's Lynx bundle. |
+| `CallPlugin.serviceChannelName` | `"Calls"` | Channel name of the call foreground-service notification. |
+| `CallPlugin.serviceText` | `"Call in progress"` | Text of that notification. Its title is the app name. |
+| `CallPlugin.smallIconRes` | `0` | Small icon of that notification. `0` uses the app icon. |
 
 The library manifest declares `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`, `CAMERA`, `MODIFY_AUDIO_SETTINGS`, `VIBRATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` and the service `io.lynativekit.call.CallService` (`microphone`).
 

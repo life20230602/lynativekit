@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-09
+
+Removes every app-specific assumption: the packages are now generic plugins with configurable defaults. All packages move to 0.3.0 together.
+
+### Breaking changes
+
+- `@lynativekit/core`
+  - Android `PluginHost.hasBusinessView()` and `HostPlugins.hasBusinessView()` are renamed to `hasLynxView()`.
+  - The names-table codes `global.shared`, `global.resBase` and `global.resLoaded` are removed (no package used them).
+  - The `notify.*` method codes are now `notify.show`, `notify.clear`, `notify.clearAll`, `notify.playCue`, `notify.keepAlive`, `notify.permissionState`, `notify.requestPermission`, `notify.openSettings` and `notify.takeLaunchPayload`.
+- `@lynativekit/notify`
+  - `showMessage(notification)` is replaced by `show(notification)`. `LocalNotification` has `groupKey`, `title`, `body`, `channel?`, `silent?`, `tap?` and `id?`. The `sound`, `vibration`, `notificationId` and `data` fields are removed: sound and vibration now come from the Android channel, and `silent: true` posts without either.
+  - `clearMessageChannel(channelId, channelType)` and `clearFriendRequests()` are removed. Use `clear(groupKey)` with any group key you choose. No group key is special any more.
+  - `clearAllMessages()` is renamed to `clearAll()`. On Android it now removes every notification posted by `show`, whatever its group key.
+  - Type `MessageNotification` is renamed to `LocalNotification`, and `ShowMessageResult` to `ShowResult`.
+  - The payload of a tapped remote notification on iOS changes from `{"im":{"notificationId","actionIdentifier","data"}}` to `{"notification":{"id","action","data"}}`. `id` is the request identifier, `data` holds every userInfo field except `aps`. Use `parseRemoteTap(payload)` to read it. Local notifications still hand back their `tap` string unchanged.
+  - iOS no longer ignores taps whose userInfo `action` is `mark_read`, and no longer reads `channel_id`, `notification_id` or `group_key` from userInfo.
+  - Android notification channels: the four sound and vibration channels (`host_msg_sv`, `host_msg_s`, `host_msg_v`, `host_msg_quiet`) and their group `host_messages_group` are replaced by host-defined channels, `NotifyPlugin.channels`, with defaults `default` and `silent`. The 0.2 channels, and the 0.2 keep-alive channel `host_inbox`, are deleted at install. The channel group is now optional (`NotifyPlugin.channelGroup`).
+  - Android `NotifyPlugin.texts` (`NotifyPlugin.Texts`) has new fields with English defaults: `keepAliveChannel`, `keepAliveChannelDescription`, `keepAliveTitle`, `keepAliveText` and `summary`. The Chinese defaults and the per-channel name fields are removed.
+  - Android `NotifyPlugin.inboxService` is renamed to `keepAliveService`. The service class `InboxService` is renamed to `KeepAliveService` (update any manifest override), and its channel id is `keep_alive`.
+  - Android no longer sets `CATEGORY_MESSAGE` on notifications (`NotifyPlugin.category`, default `null`) and no longer holds a 3-second wake lock when posting (`NotifyPlugin.wakeOnShowMs`, default `0`). The library manifest no longer declares `WAKE_LOCK`.
+  - Android `MessageNotifier` is renamed to `Notifier`.
+- `@lynativekit/media`
+  - Android `captureCamera(mode, maxSeconds, callback)` takes the longest video length; the JS wrapper is `captureCamera(mode, { maxSeconds })`. `MediaPlugin.maxCameraVideoSeconds` now defaults to `0` (no limit) instead of `15`.
+  - Saved images are named `image_<time>` instead of `chat_<time>`; shared images `image_<time>_<id>` instead of `qr_<time>_<id>`. iOS temporary files use the prefix `lnk_pick_` instead of `chat_pick_`. A video without a name is called `video.mp4`.
+  - Android `MediaModule.MAX_BYTES` is removed; use `MediaPlugin.maxFileBytes`. `MediaModule.validateAndNormalizeBase64Payload` takes a `Long` limit.
+- `@lynativekit/call`: the Android foreground-service notification defaults are English (`serviceChannelName` `"Calls"`, `serviceText` `"Call in progress"`).
+- `@lynativekit/exit`: the `kind` of `play(url, kind)` is typed `'audio' | 'video'` (was `'voice' | 'video'`). Android plays audio with content type `UNKNOWN` instead of `SPEECH`.
+
+### Added
+
+- `@lynativekit/notify`: `NotifyPlugin.channels`, `defaultChannel`, `channelGroup`, `maxGroupLines`, `category`, `wakeOnShowMs` and `keepAliveServiceType` on Android; `NotifyCenter.shared.foregroundPresentation` and `remoteForegroundPresentation` on iOS; `parseRemoteTap()` in JS. The README explains how to replace the keep-alive service's `remoteMessaging` type.
+- `@lynativekit/media`: Android `MediaPlugin.maxFileBytes`, `maxSourceBytes`, `maxImageSourceBytes`, `maxPickCount`, `imageMaxLongEdge`, `longImageMaxShortEdge`, `longImageMaxLongEdge`, `imageJpegQuality`, `imagePassthroughBytes`, `videoMaxLongEdge`, `videoMaxBitrate`, `videoTargetBytes`, `videoPassthroughBytes` and `videoTranscodeTimeoutMs`; iOS `PickAlbumMethod.maxFileBytes`, `maxSourceBytes`, `imageMaxLongEdge`, `longImageMaxShortEdge`, `longImageMaxLongEdge`, `imagePassthroughBytes`, `videoPassthroughBytes` and `videoExportPreset`. Defaults match 0.2.0.
+- `@lynativekit/input`: iOS `LNKInput.nativeSecureTextEntry` (default `NO`) turns on native secure text entry for `type="password"`.
+
+### Changed
+
+- All native source comments are in English and describe only what the code does.
+
 ## 0.2.0 - 2026-12-09
 
 First public release.

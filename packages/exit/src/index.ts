@@ -14,8 +14,8 @@ export const Exit = {
   /** Rebuilds the page (process and stored data stay). `"fail"` when the host cannot. */
   reloadPage: async (): Promise<'ok' | 'fail'> => ((await callHost('exit', 'reloadPage')) === 'ok' ? 'ok' : 'fail'),
 
-  /** Plays an HTTPS audio (`kind` other than `"video"`) or video with the system player. */
-  play: async (url: string, kind: 'voice' | 'video'): Promise<'ok' | 'fail'> =>
+  /** Plays an HTTPS audio file in the app (`"audio"`) or opens an HTTPS video in the system player (`"video"`). */
+  play: async (url: string, kind: 'audio' | 'video'): Promise<'ok' | 'fail'> =>
     ((await callHost('exit', 'play', url, kind)) === 'ok' ? 'ok' : 'fail'),
 
   /** Android `event.back` (default `hostBack`): the system back key, with a token to answer. */

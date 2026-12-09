@@ -16,10 +16,10 @@ public final class ResPackStore: NSObject {
   static let entry = "main.lynx.bundle"
   private static let sealedName = ".sealed"
   private static let maxFileBytes: Int64 = 16 * 1024 * 1024
-  // 整包上限与 Android 一致，JS 侧的总量上限应不大于它。
+  // Pack size limit, same as Android; the JS-side total limit should not exceed it.
   private static let maxPackBytes: Int64 = 64 * 1024 * 1024
   private static let maxPackEntries = 1024
-  // 模块和加载器各有一个实例，读写同一目录，锁要共用。
+  // The module and the loader each hold an instance over the same directory, so they share one lock.
   private static let lock = NSLock()
 
   private let root: URL
@@ -38,10 +38,10 @@ public final class ResPackStore: NSObject {
     super.init()
   }
 
-  /// 下载一个文件到暂存目录；大小或哈希不符、重定向、非 HTTPS 都算失败。返回 "ok" 或错误说明。会阻塞调用线程，不要在主线程调用。
-  /// 增量（与 Android 同契约）：发请求前先看暂存目录里是不是已经有校验过的同一文件（重试时不重下），再在已封存的版本目录里
-  /// 找同一路径、大小和 sha256 都一致的文件拷过来（拷到 .part、落盘、再校验一遍才改名）；都没有才下载。不用硬链接（旧版本目录会被 prune）。
-  /// progress：边收边报这一次请求已收字节（节流见 ResPackProgressGate），只用于界面显示。
+  /// Downloads one file into staging; a size or hash mismatch, a redirect or a non-HTTPS URL fails. Returns "ok" or an error string. Blocks the calling thread; not for the main thread.
+  /// Incremental (same contract as Android): before any request, a verified copy already in staging is accepted (retries do not download again), then a file
+  /// with the same path, size and sha256 in a sealed version is copied (to .part, synced, verified, then renamed); only then is it downloaded. No hard links (old versions get pruned).
+  /// progress: bytes received by this request so far (throttled, see ResPackProgressGate), for display only.
   func download(version: Int, url: String, path: String, size: Int64, sha256: String,
                 progress: ((Int64, Int64) -> Void)? = nil) -> String {
     guard version > 0, size >= 0, size <= Self.maxFileBytes, Self.isSha(sha256), Self.validPath(path) else { return "bad-args" }
@@ -52,7 +52,7 @@ public final class ResPackStore: NSObject {
     let part = target.deletingLastPathComponent().appendingPathComponent(target.lastPathComponent + ".part")
     defer { try? files.removeItem(at: part) }
     let gate = ResPackProgressGate(sink: progress, total: size)
-    // 暂存或已封存版本里已有的同一文件不用下载，直接按收满报一次。
+    // A file already in staging or in a sealed version needs no download: report it complete once.
     if intact(target, within: root, size: size, sha256: sha256) || reuse(path: path, target: target, part: part, size: size, sha256: sha256) {
       gate.finish()
       return "ok"
@@ -88,7 +88,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 单包里的一个文件：offset、size 是包内字节范围，sha256 来自 JS 已验签的清单。
+  /// One file in a pack: offset and size are its byte range in the pack, sha256 comes from the verified manifest.
   struct PackEntry {
     let path: String
     let offset: Int64
@@ -96,11 +96,11 @@ public final class ResPackStore: NSObject {
     let sha256: String
   }
 
-  /// 整版单包下载（与 Android ResPackStore.downloadPack 同契约）：URL、大小上限检查同 download；
-  /// 整包下载到 staging/<版本>.pack.part，核对整包大小和 sha256，再按 entries（JS 已验签清单推出的 path、offset、size、sha256）
-  /// 逐个切到 staging/<版本>/<path>，每个文件写到 .part、复核 sha256、落盘再改名。目录项必须落在包内且互不重叠；
-  /// 路径越出根目录（解析符号链接后）回 "bad-path"。成功回 "ok"；失败回错误串，并删掉这次写过的文件和整包临时文件。
-  /// 会阻塞调用线程，不要在主线程调用。之后 JS 照旧调用 seal。
+  /// Whole-version pack download (same contract as Android ResPackStore.downloadPack): URL and size checks as in download;
+  /// the pack is downloaded to staging/<version>.pack.part, its size and sha256 checked, then each entry (path, offset, size, sha256 derived from the verified manifest)
+  /// is cut to staging/<version>/<path>: written to .part, sha256 checked again, synced, renamed. Entries must lie inside the pack and not overlap;
+  /// a path that leaves the root (after resolving symlinks) answers "bad-path". Returns "ok", or an error string after deleting the files this call wrote and the pack temp file.
+  /// Blocks the calling thread; not for the main thread. JS then calls seal.
   func downloadPack(version: Int, url: String, size: Int64, sha256: String, entries: [PackEntry],
                     progress: ((Int64, Int64) -> Void)? = nil) -> String {
     guard version > 0, size > 0, size <= Self.maxPackBytes, Self.isSha(sha256) else { return "bad-args" }
@@ -140,10 +140,10 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 压缩单包下载（原始 deflate，与 Android ResPackStore.downloadPackDeflated 同契约）：
-  /// 下载 pack.z（原始 deflate，RFC 1951）到 staging/<版本>.packz.part，核对压缩包大小和 sha256（来自 JS 已验签的 packz.json），
-  /// 用系统 Compression 框架流式解压到 staging/<版本>.pack.part，超过 size 立即中止，解完核对整包大小和 sha256（来自 pack.json），
-  /// 再按 entries 拆包（同 downloadPack）。进度按压缩包字节报。失败回错误串，两个临时文件总删。会阻塞调用线程。
+  /// Compressed pack download (raw deflate, same contract as Android ResPackStore.downloadPackDeflated):
+  /// downloads pack.z (raw deflate, RFC 1951) to staging/<version>.packz.part, checks its size and sha256 (from the verified packz.json),
+  /// inflates it as a stream with the Compression framework to staging/<version>.pack.part, aborting once over size, checks the pack's size and sha256 (from pack.json),
+  /// then splits it by entries (as downloadPack). Progress counts compressed bytes. Returns an error string on failure; both temp files are always deleted. Blocks the calling thread.
   func downloadPackDeflated(version: Int, url: String, packedSize: Int64, packedSha256: String, size: Int64, sha256: String,
                             entries: [PackEntry], progress: ((Int64, Int64) -> Void)? = nil) -> String {
     guard version > 0, packedSize > 0, packedSize <= Self.maxPackBytes, Self.isSha(packedSha256),
@@ -190,7 +190,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 原始 deflate 流式解到 target 并落盘；解出超过 limit 或不等于 limit、流没正常结束、数据损坏都回错误串，成功回 nil。
+  /// Inflates raw deflate from source into target and syncs it; output over or under limit, an unfinished stream or corrupt data answer an error string, success nil.
   static func inflate(source: URL, target: URL, limit: Int64) -> String? {
     let files = FileManager.default
     try? files.removeItem(at: target)
@@ -206,7 +206,7 @@ public final class ResPackStore: NSObject {
     defer { destination.deallocate() }
     let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
     defer { stream.deallocate() }
-    // COMPRESSION_ZLIB 就是原始 deflate（RFC 1951，无 zlib 头尾）。
+    // COMPRESSION_ZLIB is raw deflate (RFC 1951, no zlib header or trailer).
     guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else { return "inflate-failed" }
     defer { compression_stream_destroy(stream) }
     var total: Int64 = 0
@@ -238,7 +238,7 @@ public final class ResPackStore: NSObject {
       switch status {
       case COMPRESSION_STATUS_END: finished = true
       case COMPRESSION_STATUS_OK:
-        // 输入读完、也没有新输出还没结束：截断的流。
+        // Input exhausted, no new output, and not finished: a truncated stream.
         if atEnd && source.isEmpty && produced == 0 { return "inflate-truncated" }
       default: return "inflate-failed"
       }
@@ -247,7 +247,7 @@ public final class ResPackStore: NSObject {
     return total == limit ? nil : "size-mismatch"
   }
 
-  /// 目录项检查：路径合法且不重复、大小和哈希格式对、落在 [0, size) 内、按 offset 排开后互不重叠，目标都在根目录内。
+  /// Entry check: valid unique paths, well-formed sizes and hashes, inside [0, size), no overlap once sorted by offset, every target under the root.
   private func checkEntries(version: Int, size: Int64, entries: [PackEntry]) -> String? {
     guard !entries.isEmpty, entries.count <= Self.maxPackEntries, Set(entries.map(\.path)).count == entries.count else { return "bad-args" }
     for entry in entries {
@@ -263,7 +263,7 @@ public final class ResPackStore: NSObject {
     return nil
   }
 
-  /// 把已核对过整包哈希的 pack 按 entries 切到 staging/<版本>/：每个文件写 .part、复核 sha256、落盘再改名。任一失败就删掉这次写过的文件。
+  /// Cuts a pack whose hash is already checked into staging/<version>/ by entries: each file is written to .part, its sha256 checked, synced and renamed. Any failure deletes the files written so far.
   func unpack(version: Int, pack: URL, entries: [PackEntry]) -> String {
     let packSize = Int64((try? pack.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1)
     if let problem = checkEntries(version: version, size: packSize, entries: entries) { return problem }
@@ -276,7 +276,7 @@ public final class ResPackStore: NSObject {
       defer { try? source.close() }
       for entry in entries {
         let target = directory.appendingPathComponent(entry.path)
-        // 父目录可能刚建：建完再按解析后的路径判一次（防已有的符号链接把写入引到根目录外）。
+        // The parent directory may be new: check the resolved path again (an existing symlink must not lead writes outside the root).
         try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard inside(target, root) else { return "bad-path" }
         let part = target.deletingLastPathComponent().appendingPathComponent(target.lastPathComponent + ".part")
@@ -310,7 +310,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 暂存目录里恰好是 paths 这些文件（并且都过了 download 的校验）才封存成 versions/<版本>。
+  /// Seals staging/<version> into versions/<version> only when it holds exactly `paths` (all verified by download).
   func seal(version: Int, paths: [String]) -> String {
     Self.lock.lock(); defer { Self.lock.unlock() }
     guard version > 0, !paths.isEmpty, paths.allSatisfy(Self.validPath), Set(paths).count == paths.count else { return "bad-args" }
@@ -318,7 +318,7 @@ public final class ResPackStore: NSObject {
     let onDisk = listFiles(source)
     guard Set(onDisk) == Set(paths), paths.contains(Self.entry) else { return "file-set-mismatch" }
     do {
-      // 封存记录：每行「路径 TAB 大小 TAB sha256」。路径不含 TAB 和换行（validPath 保证）。
+      // Seal record: one "path TAB size TAB sha256" line per file. Paths contain no TAB or newline (validPath).
       var lines: [String] = []
       for path in paths {
         let file = source.appendingPathComponent(path)
@@ -338,7 +338,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 0 = 安装包内置版本（iOS 正式包没有，加载器随之失败）。目录没封存或不存在时不改指针，返回 "not-sealed"。
+  /// 0 = the version built into the app (the loader fails when the app bundle has none). A version that is missing or not sealed leaves the pointer and answers "not-sealed".
   func setActive(version: Int) -> String {
     Self.lock.lock(); defer { Self.lock.unlock() }
     guard version >= 0 else { return "bad-args" }
@@ -351,7 +351,7 @@ public final class ResPackStore: NSObject {
     guard files.fileExists(atPath: marker.path, isDirectory: &isDirectory), !isDirectory.boolValue else { return "not-sealed" }
     do {
       try ensureRoot()
-      // atomically: 先写临时文件再改名，和 Android 的 active.tmp 一样。
+      // atomically: write a temp file, then rename, like Android's active.tmp.
       try String(version).write(to: pointer, atomically: true, encoding: .utf8)
       return "ok"
     } catch {
@@ -359,7 +359,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 只留 keep 里的版本目录，清掉其余版本和全部暂存目录。
+  /// Keeps only the versions in keep; removes the others and all of staging.
   func prune(keep: [Int]) -> String {
     Self.lock.lock(); defer { Self.lock.unlock() }
     let wanted = Set(keep.map(String.init))
@@ -370,11 +370,11 @@ public final class ResPackStore: NSObject {
     return "ok"
   }
 
-  /// 当前指针指向的版本入口字节；没有、没封存、或和封存记录对不上就返回 nil。
+  /// Bytes of the active version's entry; nil when missing, not sealed or not matching its seal record.
   @objc public func readActiveEntry() -> Data? { readActiveFile(Self.entry) }
 
-  /// 当前指针指向的已封存版本里某个文件的字节（入口，或通话用的声网 Web SDK `static/rtc/…`），按封存记录核对大小和 sha256；
-  /// 没有、没封存、路径不合法、越出版本目录、是符号链接或对不上都返回 nil（调用方回落到安装包内置）。同 Android readActiveFile。
+  /// Bytes of one file of the active sealed version (the entry, or for example the call plugin's web SDK `static/rtc/…`), checked against the seal record's size and sha256;
+  /// nil when missing, not sealed, an invalid path, outside the version directory, a symlink or not matching (callers fall back to the app bundle). Same as Android readActiveFile.
   @objc public func readActiveFile(_ path: String) -> Data? {
     Self.lock.lock(); defer { Self.lock.unlock() }
     guard Self.validPath(path),
@@ -393,7 +393,7 @@ public final class ResPackStore: NSObject {
     return bytes
   }
 
-  /// res-hot 目录不进 iCloud／iTunes 备份（可以随时从桶重新下载）。
+  /// The res-hot directory is excluded from iCloud / iTunes backup (it can be downloaded again at any time).
   private func ensureRoot() throws {
     if !files.fileExists(atPath: root.path) {
       try files.createDirectory(at: root, withIntermediateDirectories: true)
@@ -404,7 +404,7 @@ public final class ResPackStore: NSObject {
     }
   }
 
-  /// 文件在 base 目录之内（符号链接解析后），是普通文件（不是链接），大小和 sha256 都对。
+  /// The file is inside base (symlinks resolved), a regular file (not a link), with the right size and sha256.
   private func intact(_ file: URL, within base: URL, size: Int64, sha256: String) -> Bool {
     guard inside(file, base),
           let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
@@ -413,7 +413,7 @@ public final class ResPackStore: NSObject {
     return digest == sha256
   }
 
-  /// 在已封存的版本目录（有 .sealed，含当前 active）里找同一路径且大小、sha256 一致的文件，拷进暂存目录。失败返回 false，调用方照常下载。
+  /// Copies a file with the same path, size and sha256 from a sealed version (one with .sealed, the active one included) into staging. False when none works; the caller then downloads.
   private func reuse(path: String, target: URL, part: URL, size: Int64, sha256: String) -> Bool {
     let children = (try? files.contentsOfDirectory(at: versions, includingPropertiesForKeys: nil)) ?? []
     let sealed = children.filter { files.fileExists(atPath: $0.appendingPathComponent(Self.sealedName).path) }
@@ -440,13 +440,13 @@ public final class ResPackStore: NSObject {
     return false
   }
 
-  /// 按解析符号链接后的路径判断 file 是否在 base 之内（同 Android canonicalPath）。
+  /// Whether file is inside base, judged on paths with symlinks resolved (as Android canonicalPath).
   private func inside(_ file: URL, _ base: URL) -> Bool {
     guard let parent = Self.realPath(base), let child = Self.realPath(file) else { return false }
     return child.hasPrefix(parent + "/")
   }
 
-  /// realpath：最深的已存在祖先解析掉全部符号链接，后面不存在的部分原样接上（resolvingSymlinksInPath 遇到不存在的路径不解析）。
+  /// realpath: resolves every symlink of the deepest existing ancestor and appends the missing rest unchanged (resolvingSymlinksInPath does not resolve paths that do not exist).
   private static func realPath(_ url: URL) -> String? {
     var existing = url.standardizedFileURL.path
     var rest: [String] = []
@@ -492,7 +492,7 @@ public final class ResPackStore: NSObject {
     value.count == 64 && value.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
   }
 
-  /// 和 android-ledger.mjs、Android ResPackStore 的路径规则一致：每段 [a-zA-Z0-9_-] 开头、之后可含 .，不以 . 结尾，不能有 .. 或空段。
+  /// Path rule (same as Android ResPackStore and the JS manifest builder): each segment starts with [a-zA-Z0-9_-] and may contain '.', does not end with '.', no '..' or empty segments.
   static func validPath(_ path: String) -> Bool {
     guard !path.isEmpty, path.count <= 240 else { return false }
     return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { segment in
@@ -507,9 +507,9 @@ public final class ResPackStore: NSObject {
   }
 }
 
-/// 下载进度节流（与 Android ResPackStore.ProgressGate 一致）：距上次报至少 interval 秒才转给 sink，收满（finish）总报一次，
-/// 同一个值不重复报。sink 自己不能阻塞（模块里只是投到主线程发全局事件）。report 只在 URLSession 的串行代理队列上调，
-/// finish 在下载线程等完信号量之后调，不会并发。
+/// Download progress throttle (same as Android ResPackStore.ProgressGate): forwards to the sink at most every interval seconds, and always once on finish;
+/// the same value is never sent twice. The sink must not block (the module only posts a global event to the main thread). report runs only on URLSession's
+/// serial delegate queue and finish after the download thread's semaphore wait, so they never run concurrently.
 final class ResPackProgressGate {
   private let sink: ((Int64, Int64) -> Void)?
   private let total: Int64
@@ -542,7 +542,7 @@ final class ResPackProgressGate {
   }
 }
 
-/// 单个文件的流式下载：不跟随重定向，非 200 即失败，超过清单大小立即中止，边收边算 sha256，边收边经 gate 报进度。
+/// Streaming download of one file: no redirects, anything but 200 fails, aborts once over the manifest size, hashes and reports progress through gate while receiving.
 private final class PackFetch: NSObject, URLSessionDataDelegate {
   let limit: Int64
   let handle: FileHandle

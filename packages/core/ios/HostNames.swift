@@ -1,7 +1,7 @@
 import Foundation
 
-/// The names the business JS and the host agree on (`host-names.json`): native module names, method names, global
-/// event names, iOS Sparkling method names, JS globals and node ids, keyed by neutral codes (`module.notify`, ...).
+/// The names the app's JS and the host agree on (`host-names.json`): native module names, method names, global
+/// event names, iOS Sparkling method names and node ids, keyed by neutral codes (`module.notify`, ...).
 ///
 /// Module names, event names and Sparkling method names (`method.*`) are read from here when the plugins register,
 /// so set ``HostPlugins/names`` before registering modules and methods. Lynx module method names are the selector
@@ -11,10 +11,9 @@ public final class HostNames: NSObject {
   /// The neutral defaults, identical to `host-names.example.json`.
   public static let defaults: [String: String] = [
     "module.notify": "HostNotify",
-    "notify.showMessage": "showMessage",
-    "notify.clearMessageChannel": "clearMessageChannel",
-    "notify.clearFriendRequests": "clearFriendRequests",
-    "notify.clearAllMessages": "clearAllMessages",
+    "notify.show": "show",
+    "notify.clear": "clear",
+    "notify.clearAll": "clearAll",
     "notify.playCue": "playCue",
     "notify.keepAlive": "keepAlive",
     "notify.permissionState": "permissionState",
@@ -82,9 +81,6 @@ public final class HostNames: NSObject {
     "method.shareFile": "host.shareFile",
     "method.openFile": "host.openFile",
     "method.decodeVoice": "host.decodeVoice",
-    "global.shared": "__hostShared",
-    "global.resBase": "__hostResBase",
-    "global.resLoaded": "__hostResLoaded",
     "node.imeCloser": "host-ime-closer",
   ]
 

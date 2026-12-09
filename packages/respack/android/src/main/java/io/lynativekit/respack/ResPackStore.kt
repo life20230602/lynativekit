@@ -12,11 +12,14 @@ import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
 /**
- * 热更新资源包的私有目录：下载到应用私有目录、落盘、文件哈希校验、封存成版本目录、让懒加载包的入口认这个目录。
- * 信任判断（索引和清单的签名、灰度、回退）全在 JS；这里只信 JS 给的、来自已验签清单的路径、大小和 sha256。
+ * Private storage for hot-update resource packs: download into the app's private directory, write to disk, check
+ * file hashes, seal into version directories, and let the lazy-bundle entry resolve to them. Trust decisions (index
+ * and manifest signatures, rollout, rollback) are all in JS; this class only trusts the paths, sizes and sha256 values
+ * JS hands it from an already verified manifest.
  *
- * 目录：filesDir/res-hot/{staging/<版本>/…, versions/<版本>/…, active}
- * 版本目录由 seal 一次改名生成，里面有封存标记 .sealed（每个文件的大小和 sha256）；加载时再核对一遍。
+ * Layout: filesDir/res-hot/{staging/<version>/…, versions/<version>/…, active}
+ * seal creates a version directory with one rename; it holds the seal record .sealed (size and sha256 of every
+ * file), checked again on every read.
  */
 class ResPackStore(private val root: File) {
     constructor(context: Context) : this(File(context.filesDir, "res-hot"))
@@ -26,9 +29,10 @@ class ResPackStore(private val root: File) {
     private val pointer = File(root, "active")
 
     /**
-     * 下载一个文件到暂存目录；大小或哈希不符、重定向、非 HTTPS 都算失败。返回 "ok" 或错误说明。
-     * 增量：发请求前先看暂存目录里是不是已经有校验过的同一文件（重试时不重下），再在已封存的版本目录里找同一路径、
-     * 大小和 sha256 都一致的文件拷过来（拷到 .part、落盘、再校验一遍才改名）；都没有才下载。不用硬链接（旧版本目录会被 prune）。
+     * Downloads one file into staging; a size or hash mismatch, a redirect or a non-HTTPS URL fails. Returns "ok" or an
+     * error string. Incremental: before any request, a verified copy already in staging is accepted (retries do not
+     * download again), then a file with the same path, size and sha256 in a sealed version is copied (to .part, synced,
+     * verified, then renamed); only then is the file downloaded. No hard links (old versions get pruned).
      */
     fun download(version: Int, url: String, path: String, size: Long, sha256: String, progress: Progress? = null): String {
         if (version <= 0 || size < 0 || size > MAX_FILE_BYTES || !SHA.matches(sha256) || !validPath(path)) return "bad-args"
@@ -40,7 +44,7 @@ class ResPackStore(private val root: File) {
             val address = URL(url)
             if (address.protocol != "https" || address.host.isNullOrEmpty() || address.userInfo != null) return "bad-url"
             val gate = ProgressGate(progress, size)
-            // 暂存或已封存版本里已有的同一文件不用下载，直接按收满报一次。
+            // A file already in staging or in a sealed version needs no download: report it complete once.
             if (intact(target, root, size, sha256) || reuse(path, target, part, size, sha256)) {
                 gate.finish()
                 return "ok"
@@ -61,14 +65,14 @@ class ResPackStore(private val root: File) {
         }
     }
 
-    /** 下载字节进度：这一次请求已收到 received 字节（共 total）。只用于界面显示。 */
+    /** Download byte progress: this request has received [received] of [total] bytes. For display only. */
     fun interface Progress {
         fun onBytes(received: Long, total: Long)
     }
 
     /**
-     * 进度节流：距上次报至少 [intervalMs] 毫秒才转给 sink，收满（finish）总报一次；sink 抛的异常吞掉，绝不影响下载。
-     * sink 自己不能阻塞（模块里只是把事件投到主线程）。
+     * Progress throttle: forwards to the sink at most every [intervalMs] ms, and always once on finish; exceptions from the
+     * sink are swallowed and never affect the download. The sink must not block (the module only posts to the main thread).
      */
     class ProgressGate(private val sink: Progress?, private val total: Long, private val intervalMs: Long = 100) {
         private var lastAt = Long.MIN_VALUE
@@ -92,19 +96,21 @@ class ResPackStore(private val root: File) {
             try {
                 sink?.onBytes(received, total)
             } catch (_: Throwable) {
-                // 进度显示出错不影响下载。
+                // A failing progress display does not affect the download.
             }
         }
     }
 
-    /** 单包里的一个文件：offset、size 是包内字节范围，sha256 来自 JS 已验签的清单。 */
+    /** One file in a pack: offset and size are its byte range in the pack, sha256 comes from the verified manifest. */
     data class PackEntry(val path: String, val offset: Long, val size: Long, val sha256: String)
 
     /**
-     * 整版单包下载：URL、大小上限检查同 download；整包下载到 staging/<版本>.pack.part，
-     * 核对整包大小和 sha256，再按 entries（JS 已验签清单推出的 path、offset、size、sha256）逐个切到 staging/<版本>/<path>，
-     * 每个文件写到 .part、复核 sha256、落盘再改名。目录项必须落在包内且互不重叠；路径越出根目录（解析符号链接后）回 "bad-path"。
-     * 成功回 "ok"；失败回错误串，并删掉这次写过的文件和整包临时文件。之后 JS 照旧调用 seal。
+     * Whole-version pack download: URL and size checks as in download; the pack is downloaded to
+     * staging/<version>.pack.part and its size and sha256 checked, then each entry (path, offset, size, sha256 derived from
+     * the verified manifest) is cut to staging/<version>/<path>: written to .part, sha256 checked again, synced, renamed.
+     * Entries must lie inside the pack and not overlap; a path that leaves the root (after resolving symlinks) answers
+     * "bad-path".
+     * Returns "ok", or an error string after deleting the files this call wrote and the pack temp file. JS then calls seal.
      */
     fun downloadPack(version: Int, url: String, size: Long, sha256: String, entries: List<PackEntry>, progress: Progress? = null): String {
         if (version <= 0 || size <= 0 || size > MAX_PACK_BYTES || !SHA.matches(sha256)) return "bad-args"
@@ -130,10 +136,11 @@ class ResPackStore(private val root: File) {
     }
 
     /**
-     * 压缩单包下载：下载 pack.z（原始 deflate，RFC 1951）
-     * 到 staging/<版本>.packz.part，核对压缩包大小和 sha256（来自 JS 已验签的 packz.json），流式解压到 staging/<版本>.pack.part，
-     * 解压中超过 size 立即中止，解完核对整包大小和 sha256（来自已验签的 pack.json），再按 entries 拆包（同 downloadPack）。
-     * 进度按压缩包字节报。失败回错误串，两个临时文件总删。
+     * Compressed pack download: downloads pack.z (raw deflate, RFC 1951)
+     * to staging/<version>.packz.part, checks its size and sha256 (from the verified packz.json), inflates it as a stream
+     * to staging/<version>.pack.part, aborting as soon as it exceeds size, checks the pack's size and sha256 (from the
+     * verified pack.json), then splits it by entries (as downloadPack).
+     * Progress counts compressed bytes. Returns an error string on failure; both temp files are always deleted.
      */
     fun downloadPackDeflated(version: Int, url: String, packedSize: Long, packedSha256: String, size: Long, sha256: String,
                              entries: List<PackEntry>, progress: Progress? = null): String {
@@ -164,12 +171,12 @@ class ResPackStore(private val root: File) {
         }
     }
 
-    /** 原始 deflate 流式解到 target 并落盘；解出超过 limit 或不等于 limit、流没正常结束都算失败（回错误串）。 */
+    /** Inflates raw deflate from source into target and syncs it; output over or under limit, or an unfinished stream, fails (error string). */
     fun inflate(source: File, target: File, limit: Long): String? {
         val inflater = Inflater(true)
         try {
             var total = 0L
-            // 原始 deflate 不带结尾校验：InflaterInputStream 需要多喂一个哑字节才能可靠收尾（Inflater nowrap 的已知要求）。
+            // Raw deflate has no trailer: InflaterInputStream needs one extra dummy byte to finish reliably (a known Inflater nowrap requirement).
             val input = java.io.SequenceInputStream(source.inputStream(), java.io.ByteArrayInputStream(ByteArray(1)))
             InflaterInputStream(input, inflater, 64 * 1024).use { stream ->
                 FileOutputStream(target).use { output ->
@@ -188,14 +195,14 @@ class ResPackStore(private val root: File) {
             if (total != limit) return "size-mismatch"
             return null
         } catch (error: java.io.IOException) {
-            // 坏数据（ZipException）或截断（EOFException）。
+            // Corrupt data (ZipException) or truncation (EOFException).
             return "inflate-failed"
         } finally {
             inflater.end()
         }
     }
 
-    /** 目录项检查：路径合法且不重复、大小和哈希格式对、落在 [0, size) 内、按 offset 排开后互不重叠，目标都在根目录内。 */
+    /** Entry check: valid unique paths, well-formed sizes and hashes, inside [0, size), no overlap once sorted by offset, every target under the root. */
     private fun checkEntries(version: Int, size: Long, entries: List<PackEntry>): String? {
         if (entries.isEmpty() || entries.size > MAX_PACK_ENTRIES || entries.map { it.path }.toSet().size != entries.size) return "bad-args"
         for (entry in entries) {
@@ -212,8 +219,9 @@ class ResPackStore(private val root: File) {
     }
 
     /**
-     * 把已核对过整包哈希的 pack 按 entries 切到 staging/<版本>/：每个文件写 .part、复核 sha256、落盘再改名。
-     * 任一失败就删掉这次写过的文件。单独拆出来是为了 JVM 单测（不联网）。
+     * Cuts a pack whose hash is already checked into staging/<version>/ by entries: each file is written to .part, its
+     * sha256 checked, synced and renamed. Any failure deletes the files written so far. Separate so it can be unit-tested
+     * on the JVM without network.
      */
     fun unpack(version: Int, pack: File, entries: List<PackEntry>): String {
         checkEntries(version, pack.length(), entries)?.let { return it }
@@ -225,7 +233,7 @@ class ResPackStore(private val root: File) {
                 val buffer = ByteArray(64 * 1024)
                 for (entry in entries) {
                     val target = File(directory, entry.path)
-                    // 父目录可能刚建：建完再按解析后的路径判一次（防已有的符号链接把写入引到根目录外）。
+                    // The parent directory may be new: check the resolved path again (an existing symlink must not lead writes outside the root).
                     target.parentFile?.mkdirs()
                     if (!inside(target, root)) return "bad-path"
                     val part = File(target.parentFile, target.name + ".part")
@@ -261,8 +269,8 @@ class ResPackStore(private val root: File) {
     private class Fetched(val connection: HttpURLConnection?, val failure: String?, val digest: String?)
 
     /**
-     * 不跟随重定向，非 200 即失败，超过 limit 立即中止，边收边算 sha256，写到 part 并落盘；大小不等于 limit 也算失败。
-     * 边收边经 gate 报已收字节（节流，只用于界面显示）。
+     * No redirects; anything but 200 fails; aborts once over limit; hashes while receiving, writes to part and syncs; a
+     * size other than limit also fails. Received bytes are reported through gate (throttled, for display only).
      */
     private fun fetch(address: URL, part: File, limit: Long, gate: ProgressGate): Fetched {
         part.delete()
@@ -295,13 +303,13 @@ class ResPackStore(private val root: File) {
         return Fetched(connection, null, hex(digest.digest()))
     }
 
-    /** 暂存目录里恰好是 paths 这些文件（并且都过了 download 的校验）才封存成 versions/<版本>。 */
+    /** Seals staging/<version> into versions/<version> only when it holds exactly [paths] (all verified by download). */
     fun seal(version: Int, paths: List<String>): String = synchronized(LOCK) {
         if (version <= 0 || paths.isEmpty() || paths.any { !validPath(it) } || paths.toSet().size != paths.size) return "bad-args"
         val source = File(staging, version.toString())
         val onDisk = listFiles(source, source)
         if (onDisk.toSet() != paths.toSet() || !paths.contains(ENTRY)) return "file-set-mismatch"
-        // 封存记录：每行「路径 TAB 大小 TAB sha256」。路径不含 TAB 和换行（validPath 保证）。
+        // Seal record: one "path TAB size TAB sha256" line per file. Paths contain no TAB or newline (validPath).
         val record = paths.joinToString("\n") { path ->
             val file = File(source, path)
             "$path\t${file.length()}\t${hex(sha256(file))}"
@@ -313,7 +321,7 @@ class ResPackStore(private val root: File) {
         return if (source.renameTo(destination)) "ok" else "rename-failed"
     }
 
-    /** 0 = 安装包内置版本。目录没封存或不存在时不改指针，返回 "not-sealed"。 */
+    /** 0 = the version built into the app. A version that is missing or not sealed leaves the pointer and answers "not-sealed". */
     fun setActive(version: Int): String = synchronized(LOCK) {
         if (version < 0) return "bad-args"
         if (version == 0) {
@@ -331,7 +339,7 @@ class ResPackStore(private val root: File) {
         return "ok"
     }
 
-    /** 只留 keep 里的版本目录，清掉其余版本和全部暂存目录。 */
+    /** Keeps only the versions in keep; removes the others and all of staging. */
     fun prune(keep: List<Int>): String = synchronized(LOCK) {
         val wanted = keep.map { it.toString() }.toSet()
         versions.listFiles()?.forEach { if (it.name !in wanted) it.deleteRecursively() }
@@ -339,7 +347,7 @@ class ResPackStore(private val root: File) {
         return "ok"
     }
 
-    /** 当前指针指向的版本入口（main.lynx.bundle）字节；没有、没封存、或和封存记录对不上就返回 null（调用方回落到内置版本）。 */
+    /** Bytes of the active version's entry (main.lynx.bundle); null when missing, not sealed or not matching its seal record (callers fall back to the built-in version). */
     fun readActiveEntry(): ByteArray? = synchronized(LOCK) {
         try {
             val version = pointer.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: return null
@@ -357,8 +365,8 @@ class ResPackStore(private val root: File) {
     }
 
     /**
-     * 当前指针指向的已封存版本里某个静态文件的字节（如通话用的声网 Web SDK `static/rtc/…`），按封存记录核对大小和 sha256；
-     * 没有、没封存或对不上返回 null（调用方回落到 APK 内置）。
+     * Bytes of one static file of the active sealed version (for example the call plugin's web SDK `static/rtc/…`),
+     * checked against the seal record's size and sha256; null when missing, not sealed or not matching (callers fall back to the APK assets).
      */
     fun readActiveFile(path: String): ByteArray? = synchronized(LOCK) {
         try {
@@ -378,14 +386,14 @@ class ResPackStore(private val root: File) {
         }
     }
 
-    /** 文件在 base 目录之内（按 canonicalPath，符号链接解析后），是普通文件，大小和 sha256 都对。 */
+    /** The file is inside base (canonical path, symlinks resolved), a regular file, with the right size and sha256. */
     private fun intact(file: File, base: File, size: Long, sha256: String): Boolean = try {
         inside(file, base) && file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() == size && hex(sha256(file)) == sha256
     } catch (_: Exception) {
         false
     }
 
-    /** 在已封存的版本目录（有 .sealed，含当前 active）里找同一路径且大小、sha256 一致的文件，拷进暂存目录。失败返回 false，调用方照常下载。 */
+    /** Copies a file with the same path, size and sha256 from a sealed version (one with .sealed, the active one included) into staging. False when none works; the caller then downloads. */
     private fun reuse(path: String, target: File, part: File, size: Long, sha256: String): Boolean {
         val candidates = versions.listFiles()?.filter { it.isDirectory && File(it, SEALED).isFile }?.sortedByDescending { it.name.toIntOrNull() ?: 0 }
             ?: return false
@@ -405,7 +413,7 @@ class ResPackStore(private val root: File) {
                 target.delete()
                 if (part.renameTo(target)) return true
             } catch (_: Exception) {
-                // 拷贝失败：换下一个候选，最后照常下载。
+                // Copy failed: try the next candidate, then download.
             } finally {
                 part.delete()
             }
@@ -443,17 +451,17 @@ class ResPackStore(private val root: File) {
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
-    /** 和 android-ledger.mjs 的路径规则一致：每段 [a-zA-Z0-9_-] 开头、之后可含 .，不以 . 结尾，不能有 .. 或空段。 */
+    /** Path rule (same as the JS manifest builder): each segment starts with [a-zA-Z0-9_-] and may contain '.', does not end with '.', no '..' or empty segments. */
     private fun validPath(path: String): Boolean =
         path.isNotEmpty() && path.length <= 240 && path.split('/').all { SEGMENT.matches(it) && !it.endsWith(".") }
 
     companion object {
-        // 提供者和 JS 模块各有一个 ResPackStore 实例，读写同一目录，锁要共用。
+        // The provider and the JS module each hold a ResPackStore over the same directory, so they share one lock.
         private val LOCK = Any()
         const val ENTRY = "main.lynx.bundle"
         private const val SEALED = ".sealed"
         private const val MAX_FILE_BYTES = 16L * 1024 * 1024
-        // 整包上限与 iOS 一致，JS 侧的总量上限应不大于它。
+        // Pack size limit, same as iOS; the JS-side total limit should not exceed it.
         private const val MAX_PACK_BYTES = 64L * 1024 * 1024
         private const val MAX_PACK_ENTRIES = 1024
         private val SHA = Regex("^[0-9a-f]{64}$")

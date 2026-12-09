@@ -12,6 +12,10 @@
 
 @interface LNKInput : LynxUI <LNKTextField *> <UITextFieldDelegate>
 
+/// When YES, type="password" turns on the native secureTextEntry. Default NO: the text is not masked natively and the
+/// page draws its own mask over a transparent text layer. Set before inputs are created.
+@property(class, nonatomic, assign) BOOL nativeSecureTextEntry;
+
 @end
 
 @interface LNKTextArea : LynxUI <UITextView *> <UITextViewDelegate>

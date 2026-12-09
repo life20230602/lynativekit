@@ -1,4 +1,4 @@
-// Sparkling method decodeVoice (default `host.decodeVoice`): turns an Ogg/Opus voice file into WAV for playback.
+// Sparkling method decodeVoice (default `host.decodeVoice`): turns an Ogg/Opus audio file into WAV for playback.
 // Only takes a downloaded file path inside the app sandbox, writes a .wav next to it and answers its path;
 // decoding is in OggOpusDecoder.
 

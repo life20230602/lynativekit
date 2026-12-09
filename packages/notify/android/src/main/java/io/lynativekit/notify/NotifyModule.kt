@@ -11,11 +11,13 @@ import com.lynx.react.bridge.ReadableMap
 import io.lynativekit.core.HostPlugins
 
 /**
- * 消息通知栏、前台提示与后台支持模块（默认模块名 `HostNotify`）：
- * - permissionState / requestPermission 回 "granted"、"denied"（问过仍未授权）或 "undetermined"；
- * - showMessage 的 payload 带 tap（JS 拼好的 `{"im":{...}}`），点通知时原样经 takeLaunchPayload 交回，
- *   页面在跑时另发 notifyOpen 事件（默认 `hostNotifyOpen`）让 JS 来取；回 "ok"、"denied" 或 "fail"；
- * - keepAlive(on)：开着时监听网络变化（netChanged 事件，默认 `hostNetChanged`），并按 [NotifyPlugin.inboxService] 开后台接收消息的前台服务；关掉就停。
+ * Local notifications, foreground cue and keep-alive (default module name `HostNotify`).
+ * - permissionState / requestPermission answer "granted", "denied" (asked and still not granted) or "undetermined".
+ * - show posts a notification; its `tap` string comes back unchanged through takeLaunchPayload when the user taps
+ *   it, and the notifyOpen event (default `hostNotifyOpen`) tells a running page to take it. Answers "ok", "denied"
+ *   or "fail".
+ * - keepAlive(on) watches network changes (netChanged event, default `hostNetChanged`) and, when
+ *   [NotifyPlugin.keepAliveService] is on, runs the keep-alive foreground service; off stops both.
  */
 class NotifyModule(context: Context) : LynxModule(context) {
     private val app: Context get() = mContext.applicationContext
@@ -25,18 +27,18 @@ class NotifyModule(context: Context) : LynxModule(context) {
         callback?.invoke(state(app))
     }
 
-    /** Android 13+ 弹系统授权框；更早的版本没有可问的，直接回当前状态。 */
+    /** Shows the system prompt on Android 13+; earlier versions have nothing to ask and answer the current state. */
     @LynxMethod
     fun requestPermission(callback: Callback?) {
         markAsked(app)
-        if (Build.VERSION.SDK_INT < 33 || MessageNotifier.hasPermission(app) || HostPlugins.activity() == null) {
+        if (Build.VERSION.SDK_INT < 33 || Notifier.hasPermission(app) || HostPlugins.activity() == null) {
             callback?.invoke(state(app))
             return
         }
         HostPlugins.requestPermission("android.permission.POST_NOTIFICATIONS") { callback?.invoke(state(app)) }
     }
 
-    /** 打开本应用的通知设置页（用户拒绝过授权时）。 */
+    /** Opens this app's notification settings. */
     @LynxMethod
     fun openSettings() {
         val activity = HostPlugins.activity() ?: return
@@ -50,56 +52,52 @@ class NotifyModule(context: Context) : LynxModule(context) {
         }
     }
 
-    /** 最近一次点开、还没取走的通知载荷，取一次就清掉（没有时回空串）。 */
+    /** The latest tapped notification's payload not yet taken ('' when none); taking it clears it. */
     @LynxMethod
     fun takeLaunchPayload(callback: Callback?) {
-        callback?.invoke(MessageNotifier.takeLaunchPayload())
+        callback?.invoke(Notifier.takeLaunchPayload())
     }
 
-    /** payload：groupKey、title、body、sound、vibration、tap。回 "ok"、"denied" 或 "fail"。 */
+    /** payload: groupKey (required), title, body, channel, silent, tap. Answers "ok", "denied" or "fail". */
     @LynxMethod
-    fun showMessage(payload: ReadableMap?, callback: Callback?) {
+    fun show(payload: ReadableMap?, callback: Callback?) {
         val groupKey = payload?.getString("groupKey", "") ?: ""
-        val tap = payload?.getString("tap", "") ?: ""
-        if (groupKey.isEmpty() || tap.isEmpty()) {
+        if (groupKey.isEmpty()) {
             callback?.invoke("fail")
             return
         }
-        val result = MessageNotifier.show(
+        val result = Notifier.show(
             context = app,
             groupKey = groupKey,
             title = payload?.getString("title", "") ?: "",
             body = payload?.getString("body", "") ?: "",
-            sound = payload?.getBoolean("sound", false) ?: false,
-            vibration = payload?.getBoolean("vibration", false) ?: false,
-            tap = tap,
+            channelId = payload?.getString("channel", "")?.takeIf { it.isNotEmpty() },
+            silent = payload?.getBoolean("silent", false) ?: false,
+            tap = payload?.getString("tap", "") ?: "",
         )
         callback?.invoke(result)
     }
 
     @LynxMethod
-    fun clearMessageChannel(channelId: String?, channelType: Int) {
-        if (!channelId.isNullOrEmpty()) MessageNotifier.clearChannel(app, channelId, channelType)
+    fun clear(groupKey: String?) {
+        if (!groupKey.isNullOrEmpty()) Notifier.clear(app, groupKey)
     }
 
     @LynxMethod
-    fun clearFriendRequests() = MessageNotifier.clearFriendRequests(app)
+    fun clearAll() = Notifier.clearAll(app)
 
     @LynxMethod
-    fun clearAllMessages() = MessageNotifier.clearAll(app)
+    fun playCue(sound: Boolean, vibration: Boolean) = Notifier.playCue(app, sound, vibration)
 
-    @LynxMethod
-    fun playCue(sound: Boolean, vibration: Boolean) = MessageNotifier.playForegroundCue(app, sound, vibration)
-
-    /** true：监听网络恢复、断开和切换（netChanged 事件），并开后台接收消息的前台服务；false 时都停。 */
+    /** true: report network loss, recovery and switches (netChanged) and run the keep-alive service; false stops both. */
     @LynxMethod
     fun keepAlive(on: Boolean) {
         if (on) {
             NetworkWatch.register(app)
-            if (NotifyPlugin.inboxService) InboxService.enable(app)
+            if (NotifyPlugin.keepAliveService) KeepAliveService.enable(app)
         } else {
             NetworkWatch.unregister(app)
-            InboxService.disable(app)
+            KeepAliveService.disable(app)
         }
     }
 
@@ -112,7 +110,7 @@ class NotifyModule(context: Context) : LynxModule(context) {
         }
 
         fun state(context: Context): String = when {
-            MessageNotifier.hasPermission(context) -> "granted"
+            Notifier.hasPermission(context) -> "granted"
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false) -> "denied"
             else -> "undetermined"
         }

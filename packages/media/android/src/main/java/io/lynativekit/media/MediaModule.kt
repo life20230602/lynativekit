@@ -61,14 +61,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 媒体与文件模块（默认模块名 `HostMedia`）：
- * 1. saveImage / shareImage：把页面已有的图片存进系统相册、交系统分享面板；shareText：把页面已有的文本写成 .txt 交系统分享；
- * 2. openFile：把本 App 私有目录里已下载的文件交其他应用打开（.b64 先解码）；
- * 3. pickVisualMedia：拉起系统相册，后台对图片做 EXIF 方向校正与压缩（保留原图路径供「原图」按需读取）并生成小封面，
- *    对视频取首帧封面、时长并用系统 MediaCodec 硬件压到 H.264 MP4；selectVisualMedia + prepareVisualMedia 是两步版本；
- * 4. pickDocuments：拉起系统文件选择器，拷贝前拦下超限／空文件，流式拷进私有目录；
- * 5. captureCamera：拉起系统相机拍照或录像（录像 15 秒上限），完成方向校正、压缩与封面。
- * 系统界面经 [MediaPickers]（core 的 HostPlugins.launchForResult）拉起，文件经插件自带的 FileProvider 交出。
+ * Media and file module (default module name `HostMedia`):
+ * 1. saveImage / shareImage: save an image the page holds to the gallery, or hand it to the share sheet; shareText:
+ *    write text the page holds to a .txt and hand it to the share sheet.
+ * 2. openFile: hand a file in the app's private directories to another app (".b64" files are decoded first).
+ * 3. pickVisualMedia: system photo picker; images are EXIF-oriented and compressed (the unscaled original is kept
+ *    for callers that need it) with a small cover; videos get a first-frame cover, duration and a hardware H.264 MP4
+ *    transcode. selectVisualMedia + prepareVisualMedia split the same work into two steps.
+ * 4. pickDocuments: system document picker; empty and oversized files are rejected before copying, the rest are
+ *    streamed into the private directory.
+ * 5. captureCamera: system camera photo or video (optional length limit), then the same processing.
+ * Limits and quality settings come from [MediaPlugin]. System screens are launched through [MediaPickers]
+ * (core's HostPlugins.launchForResult); files leave the app only through the plugin's FileProvider.
  */
 class MediaModule(context: Context) : LynxModule(context) {
     @LynxMethod
@@ -77,13 +81,13 @@ class MediaModule(context: Context) : LynxModule(context) {
         if (type == null || base64.isNullOrEmpty()) { callback?.invoke(-1); return }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !legacyWriteGranted()) { callback?.invoke(-2); return }
         ioExecutor.execute {
-            val bytes = validateAndNormalizeBase64Payload(base64, MAX_BYTES)?.let { decodeValidatedBase64(it, MAX_BYTES) }
+            val bytes = validateAndNormalizeBase64Payload(base64, maxBytes())?.let { decodeValidatedBase64(it, maxBytes()) }
             if (bytes == null) {
                 mainHandler.post { callback?.invoke(-1) }
                 return@execute
             }
             val ext = type.substringAfter('/').replace("jpeg", "jpg")
-            val name = "chat_${System.currentTimeMillis()}.$ext"
+            val name = "image_${System.currentTimeMillis()}.$ext"
             val code = if (write(bytes, type, name)) 0 else -1
             mainHandler.post { callback?.invoke(code) }
         }
@@ -92,7 +96,7 @@ class MediaModule(context: Context) : LynxModule(context) {
     @LynxMethod
     fun shareImage(base64: String?, mime: String?, callback: Callback?) {
         val type = when (mime) { "image/jpeg", "image/png" -> mime else -> null }
-        val normalized = if (type != null) validateAndNormalizeBase64Payload(base64, MAX_BYTES) else null
+        val normalized = if (type != null) validateAndNormalizeBase64Payload(base64, maxBytes()) else null
         val activity = HostPlugins.activity()
         if (type == null || normalized == null || activity == null || activity.isFinishing || activity.isDestroyed) {
             callback?.invoke(-1)
@@ -100,7 +104,7 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
         ioExecutor.execute {
             try {
-                val bytes = decodeValidatedBase64(normalized, MAX_BYTES)
+                val bytes = decodeValidatedBase64(normalized, maxBytes())
                 if (bytes == null) {
                     mainHandler.post { callback?.invoke(-1) }
                     return@execute
@@ -116,7 +120,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                     }
                 }
                 val ext = type.substringAfter('/').replace("jpeg", "jpg")
-                val file = File(directory, "qr_${now}_${UUID.randomUUID().toString().take(8)}.$ext")
+                val file = File(directory, "image_${now}_${UUID.randomUUID().toString().take(8)}.$ext")
                 val tmp = File(directory, "${file.name}.tmp")
                 FileOutputStream(tmp).use { out ->
                     out.write(bytes)
@@ -154,7 +158,7 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * Writes the text the page already holds (for example an app log) to one UTF-8 file under cache/share and hands it
+     * Writes the text the page already holds (for example a log) to one UTF-8 file under cache/share and hands it
      * to the system share sheet. [name] must match `[A-Za-z0-9._-]{1,80}.txt`. Results: 0 sheet opened, -1 failed.
      * Android does not report what the user picked.
      */
@@ -180,13 +184,13 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * Opens a file the app has already downloaded with another app. Only an existing file inside this app's filesDir or cacheDir
+     * Opens a file the app already has with another app. Only an existing file inside this app's filesDir or cacheDir
      * (after resolving symlinks) is accepted, anything else answers "bad-path". JS cannot write binary files, so a
-     * name ending in ".b64" holds the attachment as Base64 text and is decoded into cache/open first; a binary file
+     * name ending in ".b64" holds the file as Base64 text and is decoded into cache/open first; a binary file
      * outside cacheDir is copied there. The file goes out through the plugin FileProvider as ACTION_VIEW with a read
      * grant, inside the system chooser. Results: "ok" chooser opened, "no-app" nothing can view this type, "fail".
      * Nothing is uploaded and nothing leaves the app except through the app the user picks.
-     * The copy is named after the attachment's original name, made safe with the OPEN_NAME rule, inside a fresh
+     * The copy is named after the file's display name, made safe with the OPEN_NAME rule, inside a fresh
      * cache/open/<random>/ directory; every earlier copy there is removed first, so at most one plain copy remains.
      */
     @LynxMethod
@@ -217,7 +221,7 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * The attachment's original name made safe with the OPEN_NAME rule: other characters become "_", the stored
+     * The file's display name made safe with the OPEN_NAME rule: other characters become "_", the stored
      * copy's extension is kept so the viewer sees the right type; a name with nothing left falls back to the stored one.
      */
     private fun safeOpenName(displayName: String?, stored: String): String {
@@ -250,7 +254,7 @@ class MediaModule(context: Context) : LynxModule(context) {
         val name = safeOpenName(displayName, stored)
         val root = File(cache, "open").apply { mkdirs() }
         if (source.path.startsWith(root.canonicalPath + File.separator)) return null
-        // 只留这一份明文副本：之前交出去的全部删掉。
+        // Keep only this one decoded copy: every copy handed out before is deleted.
         root.listFiles()?.forEach { it.deleteRecursively() }
         val directory = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
         val target = File(directory, name)
@@ -286,8 +290,9 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * 相册两步选取第一步：系统选择器一返回只交元数据和 selectionId，
-     * 不拷贝、不解码；第二步 prepareVisualMedia 按 id 处理。等同 pickVisualMedia 的 "album-selection" 模式。
+     * Two-step picking, step 1: as soon as the system picker returns, answer metadata and a selectionId only, without
+     * copying or decoding; step 2, prepareVisualMedia, processes one item by id. Same as pickVisualMedia's
+     * "album-selection" mode.
      */
     @LynxMethod
     fun selectVisualMedia(mediaMode: String?, maxCount: Int, callback: Callback?) {
@@ -305,8 +310,8 @@ class MediaModule(context: Context) : LynxModule(context) {
             "video" -> "video"
             else -> "all"
         }
-        val limit = maxCount.coerceIn(1, 9)
-        MediaPickers.launchVisual(mode, limit > 1) { uris ->
+        val limit = maxCount.coerceIn(1, MediaPlugin.maxPickCount.coerceAtLeast(1))
+        MediaPickers.launchVisual(mode, limit) { uris ->
             if (uris.isEmpty()) {
                 mainHandler.post { invokeCancelled(callback) }
                 return@launchVisual
@@ -324,9 +329,9 @@ class MediaModule(context: Context) : LynxModule(context) {
                         val mime = resolveMediaMime(meta.rawMime, ext, mode == "video")
                         val pick = AlbumPick(uri, meta.displayName.ifBlank { "media_${System.currentTimeMillis()}.$ext" }, mime, ext, meta.reportedSize, meta.coverSize)
                         val rejected = when {
-                            pick.size >= MAX_FILE_LIMIT_BYTES -> "limit"
+                            pick.size >= MediaPlugin.maxSourceBytes -> "limit"
                             pick.size == 0L -> "empty"
-                            !pick.video && pick.size > MAX_PICK_IMAGE_RAW_BYTES -> "unread"
+                            !pick.video && pick.size > MediaPlugin.maxImageSourceBytes -> "unread"
                             else -> null
                         }
                         val asset = when {
@@ -386,7 +391,7 @@ class MediaModule(context: Context) : LynxModule(context) {
 
     private fun prepareAlbumAsset(pick: AlbumPick, dir: File, reuseCover: Boolean = false): JavaOnlyMap? {
         val rawFile = File(dir, "raw_${UUID.randomUUID()}.${pick.ext}")
-        val maxCopy = if (pick.video) MAX_FILE_LIMIT_BYTES - 1L else MAX_PICK_IMAGE_RAW_BYTES
+        val maxCopy = if (pick.video) MediaPlugin.maxSourceBytes - 1L else MediaPlugin.maxImageSourceBytes
         val copied = try {
             copyStreamBounded(mContext.contentResolver.openInputStream(pick.uri), rawFile, maxCopy)
         } catch (_: Exception) {
@@ -405,7 +410,7 @@ class MediaModule(context: Context) : LynxModule(context) {
             else preparePickedImage(rawFile, dir, pick.name, pick.mime, keepOrigin = true)
         } catch (_: Exception) { null }
         if (prepared == null) rawFile.delete()
-        else if (!pick.video && copied <= MAX_BYTES && rawFile.exists() && !prepared.hasKey("originUri") && !prepared.hasKey("overLimit")) {
+        else if (!pick.video && copied <= maxBytes() && rawFile.exists() && !prepared.hasKey("originUri") && !prepared.hasKey("overLimit")) {
             // GIF and image pass-through retain these exact bytes. Original sends can reuse
             // our copy even if the provider's temporary grant has expired since preparation.
             prepared.putString("originUri", Uri.fromFile(rawFile).toString())
@@ -460,18 +465,18 @@ class MediaModule(context: Context) : LynxModule(context) {
                 val assets = JavaOnlyArray()
                 val dir = preparePickedDir()
                 val resolver = mContext.contentResolver
-                val cap = if (multiple) 9 else 1
+                val cap = if (multiple) MediaPlugin.maxPickCount.coerceAtLeast(1) else 1
                 for (uri in uris.take(cap)) {
                     try {
                         val meta = queryUriMeta(resolver, uri)
                         val resolvedName = meta.displayName.ifBlank { uri.lastPathSegment?.substringAfterLast('/') ?: "file" }
                         val mime = meta.rawMime.ifBlank { "application/octet-stream" }
 
-                        if (meta.reportedSize >= MAX_FILE_LIMIT_BYTES) {
+                        if (meta.reportedSize >= MediaPlugin.maxSourceBytes) {
                             assets.pushMap(overLimitAsset(resolvedName, mime, meta.reportedSize, "limit"))
                             continue
                         }
-                        if (meta.reportedSize > MAX_BYTES) {
+                        if (meta.reportedSize > maxBytes()) {
                             assets.pushMap(overLimitAsset(resolvedName, mime, meta.reportedSize, "unread"))
                             continue
                         }
@@ -484,7 +489,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                             .filter { it in 'a'..'z' || it in '0'..'9' }.take(10)
                         val suffix = if (ext.isNotEmpty()) ".$ext" else ".bin"
                         val outFile = File(dir, "doc_${UUID.randomUUID()}$suffix")
-                        val copied = copyStreamBounded(resolver.openInputStream(uri), outFile, MAX_BYTES.toLong())
+                        val copied = copyStreamBounded(resolver.openInputStream(uri), outFile, maxBytes())
                         if (copied == COPY_STREAM_MISSING) {
                             outFile.delete()
                             continue
@@ -496,7 +501,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                         }
                         if (copied == COPY_EXCEEDED) {
                             outFile.delete()
-                            val sizeReport = if (meta.reportedSize > MAX_BYTES) meta.reportedSize else (MAX_BYTES + 1).toLong()
+                            val sizeReport = if (meta.reportedSize > maxBytes()) meta.reportedSize else maxBytes() + 1L
                             assets.pushMap(overLimitAsset(resolvedName, mime, sizeReport, "unread"))
                             continue
                         }
@@ -509,7 +514,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                             putDouble("size", copied.toDouble())
                         })
                     } catch (_: Exception) {
-                        // 跳过单个不可读文档，防止整次回调丢失。
+                        // Skip one unreadable document instead of losing the whole result.
                     }
                 }
                 mainHandler.post {
@@ -522,8 +527,10 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
     }
 
+    /** [maxSeconds]: longest video; below 0 uses [MediaPlugin.maxCameraVideoSeconds], 0 means no limit. */
     @LynxMethod
-    fun captureCamera(mode: String?, callback: Callback?) {
+    fun captureCamera(mode: String?, maxSeconds: Int, callback: Callback?) {
+        val videoLimit = if (maxSeconds < 0) MediaPlugin.maxCameraVideoSeconds else maxSeconds
         val activity = HostPlugins.activity()
         if (activity == null) {
             invokeCancelled(callback)
@@ -549,7 +556,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                     })
                 }
             } else {
-                MediaPickers.launchCamera(isVideo, outputUri) { ok ->
+                MediaPickers.launchCamera(isVideo, videoLimit, outputUri) { ok ->
                     if (!ok || !captureFile.exists() || captureFile.length() <= 0L) {
                         captureFile.delete()
                         mainHandler.post { invokeCancelled(callback) }
@@ -560,14 +567,14 @@ class MediaModule(context: Context) : LynxModule(context) {
                         val defaultName = "camera_${System.currentTimeMillis()}.$ext"
                         val prepared = try {
                             if (isVideo) {
-                                preparePickedVideo(captureFile, dir, defaultName, "video/mp4", maxSeconds = MediaPlugin.maxCameraVideoSeconds)
+                                preparePickedVideo(captureFile, dir, defaultName, "video/mp4", maxSeconds = videoLimit)
                             } else {
                                 preparePickedImage(captureFile, dir, defaultName, "image/jpeg", keepOrigin = false)
                             }
                         } catch (_: Exception) {
                             null
                         } finally {
-                            // 原始相机缓存文件在压缩产出到 picked 目录后立即清理。
+                            // The camera's raw capture in cacheDir is removed once the processed copy exists.
                             if (captureFile.exists() && captureFile.parentFile == mContext.cacheDir) {
                                 captureFile.delete()
                             }
@@ -712,11 +719,12 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * 图片压缩规则（非原图质量 75~80，另出 200px 缩略图封面）：
-     * - GIF 动图保持原文件不破坏多帧动画，仅提取首帧生成缩略图；
-     * - 普通照片与截图校正 EXIF 旋转，限制高清尺寸（常规图长边 <= 1920px；长截图短边 <= 1280px、长边 <= 4096px 保持文字锐利）；
-     * - 若压缩后文件反而大于原文件且原文件无旋转，直接复用原文件，绝不反向放大体积；
-     * - 相册模式保留 <=20MB 的原文件 originUri，供用户勾选「原图」时按需读取。
+     * Image processing (quality [MediaPlugin.imageJpegQuality], plus a small JPEG cover):
+     * - GIFs keep the original file so the animation survives; only the cover comes from the first frame.
+     * - Other images are EXIF-oriented and scaled to [MediaPlugin.imageMaxLongEdge]; long images (such as long
+     *   screenshots) to [MediaPlugin.longImageMaxShortEdge] by [MediaPlugin.longImageMaxLongEdge] so text stays sharp.
+     * - When re-encoding would not make an unrotated file smaller, the original is used instead.
+     * - With [keepOrigin], an original up to [MediaPlugin.maxFileBytes] is returned as originUri.
      */
     private fun preparePickedImage(
         rawFile: File,
@@ -730,7 +738,7 @@ class MediaModule(context: Context) : LynxModule(context) {
 
         val lowerMime = resolvedMime.lowercase()
         if (lowerMime == "image/gif" || outName.endsWith(".gif", ignoreCase = true)) {
-            if (rawLength > MAX_BYTES) {
+            if (rawLength > maxBytes()) {
                 rawFile.delete()
                 return overLimitAsset(outName, "image/gif", rawLength, "unread")
             }
@@ -752,7 +760,7 @@ class MediaModule(context: Context) : LynxModule(context) {
         val srcW = bounds.outWidth
         val srcH = bounds.outHeight
         if (srcW <= 0 || srcH <= 0) {
-            if (rawLength > MAX_BYTES) {
+            if (rawLength > maxBytes()) {
                 rawFile.delete()
                 return overLimitAsset(outName, resolvedMime, rawLength, "unread")
             }
@@ -774,9 +782,9 @@ class MediaModule(context: Context) : LynxModule(context) {
         val shortSide = min(dispW, dispH).coerceAtLeast(1)
         val isLongStrip = longSide > shortSide * 2.6f
         val targetScale = if (isLongStrip) {
-            min(1f, min(1280f / shortSide.toFloat(), 4096f / longSide.toFloat()))
+            min(1f, min(MediaPlugin.longImageMaxShortEdge.toFloat() / shortSide.toFloat(), MediaPlugin.longImageMaxLongEdge.toFloat() / longSide.toFloat()))
         } else {
-            min(1f, 1920f / longSide.toFloat())
+            min(1f, MediaPlugin.imageMaxLongEdge.toFloat() / longSide.toFloat())
         }
         val outW = (dispW * targetScale).roundToInt().coerceAtLeast(1)
         val outH = (dispH * targetScale).roundToInt().coerceAtLeast(1)
@@ -791,7 +799,7 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
         val decoded = BitmapFactory.decodeFile(rawFile.absolutePath, decodeOpts)
         if (decoded == null) {
-            if (rawLength > MAX_BYTES) {
+            if (rawLength > maxBytes()) {
                 rawFile.delete()
                 return overLimitAsset(outName, resolvedMime, rawLength, "unread")
             }
@@ -824,7 +832,7 @@ class MediaModule(context: Context) : LynxModule(context) {
 
         val coverB64 = bitmapToSmallCoverBase64(oriented)
         val standardWebSafeMime = lowerMime == "image/jpeg" || lowerMime == "image/png" || lowerMime == "image/webp"
-        val canReuseRawDirectly = exifMatrix.isIdentity && targetScale >= 0.999f && rawLength <= SMALL_IMAGE_PASSTHROUGH_BYTES && standardWebSafeMime
+        val canReuseRawDirectly = exifMatrix.isIdentity && targetScale >= 0.999f && rawLength <= MediaPlugin.imagePassthroughBytes && standardWebSafeMime
 
         var mainFile: File? = null
         var mainMime = "image/jpeg"
@@ -838,12 +846,12 @@ class MediaModule(context: Context) : LynxModule(context) {
                     if (keepAlphaPng) {
                         oriented.compress(Bitmap.CompressFormat.PNG, 100, fos)
                     } else {
-                        oriented.compress(Bitmap.CompressFormat.JPEG, IMAGE_JPEG_QUALITY, fos)
+                        oriented.compress(Bitmap.CompressFormat.JPEG, MediaPlugin.imageJpegQuality.coerceIn(1, 100), fos)
                     }
                 }
-                if (candidate.exists() && candidate.length() in 1L..MAX_BYTES.toLong()) {
-                    // 若原图本身无 EXIF 旋转、格式标准且体积更小，则直接使用原图，避免小体积图片重编码后反向变大。
-                    if (exifMatrix.isIdentity && standardWebSafeMime && rawLength <= candidate.length() && rawLength <= MAX_BYTES) {
+                if (candidate.exists() && candidate.length() in 1L..maxBytes()) {
+                    // An unrotated original in a standard format that is already smaller wins over the re-encode.
+                    if (exifMatrix.isIdentity && standardWebSafeMime && rawLength <= candidate.length() && rawLength <= maxBytes()) {
                         candidate.delete()
                     } else {
                         mainFile = candidate
@@ -856,7 +864,7 @@ class MediaModule(context: Context) : LynxModule(context) {
             oriented.recycle()
         }
 
-        val originAllowed = keepOrigin && rawLength <= MAX_BYTES
+        val originAllowed = keepOrigin && rawLength <= maxBytes()
         val finalMain: File
         val finalMime: String
         if (mainFile != null) {
@@ -866,7 +874,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                 rawFile.delete()
             }
         } else {
-            if (rawLength > MAX_BYTES) {
+            if (rawLength > maxBytes()) {
                 if (rawFile.parentFile == dir) rawFile.delete()
                 return overLimitAsset(outName, resolvedMime, rawLength, "unread")
             }
@@ -894,10 +902,11 @@ class MediaModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * 视频压缩规则：
-     * 1. MediaMetadataRetriever 提取精确时长与真实首帧旋转校正缩略图（coverBase64）；
-     * 2. 小于等于 3MB 的 MP4 直接秒回；更大或其他封装格式视频通过硬件 MediaCodec 转码为 720p H.264 MP4；
-     * 3. 相机模式若超出 15 秒上限立即标记 tooLong 返回。
+     * Video processing:
+     * 1. MediaMetadataRetriever gives the duration and an orientation-corrected first-frame cover (coverBase64).
+     * 2. MP4s up to [MediaPlugin.videoPassthroughBytes] are returned as they are; larger files and other containers
+     *    are transcoded to H.264 MP4 with MediaCodec, scaled to [MediaPlugin.videoMaxLongEdge].
+     * 3. With [maxSeconds] above 0 (camera), a longer video is answered with tooLong.
      */
     private fun preparePickedVideo(
         rawFile: File,
@@ -935,7 +944,7 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
 
         val durationSeconds = if (durationMs > 0L) max(1, (durationMs / 1000.0).roundToInt()) else 0
-        val alreadyCompactMp4 = rawLength <= VIDEO_PASSTHROUGH_BYTES && resolvedMime.lowercase() == "video/mp4"
+        val alreadyCompactMp4 = rawLength <= MediaPlugin.videoPassthroughBytes && resolvedMime.lowercase() == "video/mp4"
 
         var finalFile: File? = null
         var finalMime = resolvedMime
@@ -950,7 +959,7 @@ class MediaModule(context: Context) : LynxModule(context) {
                 durationMs = durationMs,
             )
             if (ok && compressed.exists() && compressed.length() > 0L &&
-                (compressed.length() < rawLength || rawLength > MAX_BYTES || resolvedMime.lowercase() != "video/mp4")
+                (compressed.length() < rawLength || rawLength > maxBytes() || resolvedMime.lowercase() != "video/mp4")
             ) {
                 finalFile = compressed
                 finalMime = "video/mp4"
@@ -961,14 +970,14 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
 
         if (finalFile == null) {
-            if (rawLength > MAX_BYTES) {
+            if (rawLength > maxBytes()) {
                 if (rawFile.parentFile == dir) rawFile.delete()
                 return overLimitAsset(outName, "video/mp4", rawLength, "unread")
             }
             finalFile = if (rawFile.parentFile == dir) rawFile else File(dir, "vid_${UUID.randomUUID()}.mp4").also { rawFile.copyTo(it, overwrite = true) }
         }
 
-        if (finalFile.length() > MAX_BYTES) {
+        if (finalFile.length() > maxBytes()) {
             val failedLen = finalFile.length()
             finalFile.delete()
             return overLimitAsset(outName, "video/mp4", failedLen, "unread")
@@ -1115,14 +1124,7 @@ class MediaModule(context: Context) : LynxModule(context) {
     } catch (_: Exception) { false }
 
     companion object {
-        const val MAX_BYTES = 20 * 1024 * 1024
         private const val SHARE_TEMP_RETENTION_MS = 10 * 60 * 1000L
-        private const val MAX_PICK_IMAGE_RAW_BYTES = 80L * 1024L * 1024L
-        private const val MAX_FILE_LIMIT_BYTES = 500L * 1024L * 1024L
-        private const val SMALL_IMAGE_PASSTHROUGH_BYTES = 260L * 1024L
-        private const val VIDEO_PASSTHROUGH_BYTES = 3L * 1024L * 1024L
-        private const val IMAGE_JPEG_QUALITY = 80
-        internal const val MAX_CAMERA_VIDEO_SECONDS = 15
         private const val COPY_EXCEEDED = -1L
         private const val COPY_STREAM_MISSING = -2L
         private const val REQUEST_CODE = 4107
@@ -1136,12 +1138,16 @@ class MediaModule(context: Context) : LynxModule(context) {
         private val thumbnailExecutor by lazy { Executors.newFixedThreadPool(2) }
         private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+        /** [MediaPlugin.maxFileBytes], capped so a byte array of that size can exist. */
+        private fun maxBytes(): Long = MediaPlugin.maxFileBytes.coerceIn(1L, Int.MAX_VALUE.toLong() - 8L)
+
         /**
-         * 单趟 O(N) 线性校验 Base64 载荷（彻底禁用重复分组回溯正则，防 Android ICU4C 8MB 栈溢出 §8.3.1），
-         * 并在分配解码数组前拦截超限体积防 OOM。支持自动剥离可选 `data:...;base64,` 头部。
+         * Validates a Base64 payload in one linear pass (a backtracking regex over large input can overflow the ICU
+         * stack on Android) and rejects oversized input before any decode buffer is allocated. An optional
+         * `data:...;base64,` prefix is stripped. Returns the normalized Base64 text, or null.
          */
         @JvmStatic
-        fun validateAndNormalizeBase64Payload(raw: String?, maxDecodedBytes: Int = MAX_BYTES): String? {
+        fun validateAndNormalizeBase64Payload(raw: String?, maxDecodedBytes: Long = maxBytes()): String? {
             if (raw.isNullOrEmpty() || maxDecodedBytes <= 0) return null
             val startIdx = if (raw.startsWith("data:", ignoreCase = true)) {
                 val comma = raw.indexOf(',')
@@ -1186,7 +1192,7 @@ class MediaModule(context: Context) : LynxModule(context) {
             return if (!hasUrlSafeChar) slice else slice.replace('-', '+').replace('_', '/')
         }
 
-        private fun decodeValidatedBase64(normalized: String, maxDecodedBytes: Int): ByteArray? = try {
+        private fun decodeValidatedBase64(normalized: String, maxDecodedBytes: Long): ByteArray? = try {
             val bytes = Base64.decode(normalized, Base64.DEFAULT)
             if (bytes != null && bytes.isNotEmpty() && bytes.size <= maxDecodedBytes) bytes else null
         } catch (_: IllegalArgumentException) {
@@ -1233,14 +1239,15 @@ private fun cameraMovieExceeds(file: File, seconds: Long): Boolean? = try {
 }
 
 /**
- * 基于系统内置 MediaCodec + SurfaceTexture + EGL14 + MediaMuxer 的轻量硬件视频压缩器：
- * - 视频轨硬件解码并经 GPU 纹理等比缩放到 720p（长边 <= 1280，16 对齐）后交 H.264 硬件编码；
- * - AAC 音频轨免重编码直接通过 MediaExtractor -> MediaMuxer 零损耗拷贝；
- * - 根据视频时长动态约束目标码率，使压缩产物稳定控制在 18MB 以内，异常自动回退。
+ * Small hardware video transcoder on MediaCodec + SurfaceTexture + EGL14 + MediaMuxer:
+ * - the video track is decoded in hardware, scaled on the GPU to [MediaPlugin.videoMaxLongEdge] (16-aligned) and
+ *   encoded as H.264;
+ * - the audio track is copied through MediaExtractor -> MediaMuxer without re-encoding;
+ * - the bit rate follows the duration so the output stays near [MediaPlugin.videoTargetBytes]
+ *   (at most [MediaPlugin.videoMaxBitrate]); any failure falls back to the original.
  */
 private object VideoHardwareTranscoder {
     private const val TIMEOUT_US = 10_000L
-    private const val MAX_TRANSCODE_MS = 45_000L
 
     fun transcodeToMp4(
         inputFile: File,
@@ -1257,21 +1264,21 @@ private object VideoHardwareTranscoder {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var glBridge: GlTranscodeSurface? = null
-        val glThread = HandlerThread("chat-video-transcode").apply { start() }
-        val deadline = SystemClock.uptimeMillis() + MAX_TRANSCODE_MS
+        val glThread = HandlerThread("lynativekit-video-transcode").apply { start() }
+        val deadline = SystemClock.uptimeMillis() + MediaPlugin.videoTranscodeTimeoutMs
 
         try {
             val normRot = ((rotationDegrees % 360) + 360) % 360
             val dispW = if (normRot == 90 || normRot == 270) srcHeight else srcWidth
             val dispH = if (normRot == 90 || normRot == 270) srcWidth else srcHeight
             val longSide = max(dispW, dispH).coerceAtLeast(16)
-            val scale = min(1f, 1280f / longSide.toFloat())
+            val scale = min(1f, MediaPlugin.videoMaxLongEdge.coerceAtLeast(160).toFloat() / longSide.toFloat())
             val outW = (((dispW * scale).roundToInt() / 16) * 16).coerceAtLeast(160)
             val outH = (((dispH * scale).roundToInt() / 16) * 16).coerceAtLeast(160)
 
             val durationSec = (durationMs / 1000.0).coerceAtLeast(1.0)
-            val budgetTotalBps = ((18.0 * 1024.0 * 1024.0 * 8.0) / durationSec).toInt()
-            val targetBitrate = min(2_000_000, (budgetTotalBps - 160_000).coerceAtLeast(350_000))
+            val budgetTotalBps = ((MediaPlugin.videoTargetBytes.toDouble() * 8.0) / durationSec).coerceAtMost(Int.MAX_VALUE.toDouble()).toInt()
+            val targetBitrate = min(MediaPlugin.videoMaxBitrate, (budgetTotalBps - 160_000).coerceAtLeast(350_000))
 
             videoExtractor = MediaExtractor().apply { setDataSource(inputFile.absolutePath) }
             val videoTrackIdx = selectTrack(videoExtractor, "video/")
@@ -1326,7 +1333,7 @@ private object VideoHardwareTranscoder {
             while (!encoderDone) {
                 if (SystemClock.uptimeMillis() > deadline) return false
 
-                // 1. 尽可能向解码器喂入待解帧（0us 非阻塞，填满输入队列即进入下一步）。
+                // 1. Feed the decoder as many samples as it takes (0 us, non-blocking; stop when its input queue is full).
                 while (!inputDone) {
                     val inBufIdx = decoder.dequeueInputBuffer(0L)
                     if (inBufIdx < 0) break
@@ -1342,7 +1349,7 @@ private object VideoHardwareTranscoder {
                     }
                 }
 
-                // 2. 从解码器取出一帧渲染至编码器输入 Surface。
+                // 2. Take one decoded frame and render it to the encoder's input Surface.
                 if (!decoderDone) {
                     val decStatus = decoder.dequeueOutputBuffer(decInfo, TIMEOUT_US)
                     if (decStatus >= 0) {
@@ -1358,7 +1365,7 @@ private object VideoHardwareTranscoder {
                     }
                 }
 
-                // 3. 排空编码器当前已产出的所有 H.264 数据包写入 Muxer。
+                // 3. Drain every H.264 packet the encoder has produced into the muxer.
                 while (!encoderDone) {
                     val encStatus = encoder.dequeueOutputBuffer(encInfo, if (decoderDone) TIMEOUT_US else 0L)
                     when {

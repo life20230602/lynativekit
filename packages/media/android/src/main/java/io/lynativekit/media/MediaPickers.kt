@@ -29,8 +29,9 @@ internal object MediaPickers : HostListener {
         if (HostPlugins.isResumed() && activity?.hasWindowFocus() == true && pending()) cancelAll()
     }
 
-    /** [mode]: "image", "video" or anything else for both. */
-    fun launchVisual(mode: String, multiple: Boolean, callback: (List<Uri>) -> Unit) = HostPlugins.runOnMain {
+    /** [mode]: "image", "video" or anything else for both. [maxCount] above 1 allows several items. */
+    fun launchVisual(mode: String, maxCount: Int, callback: (List<Uri>) -> Unit) = HostPlugins.runOnMain {
+        val multiple = maxCount > 1
         val token = begin()
         visual = callback
         val type = when (mode) {
@@ -49,7 +50,7 @@ internal object MediaPickers : HostListener {
             launchContent(token, intent) { deliverVisual(token, it) }
         }
         if (multiple) {
-            HostPlugins.launchForResult(ActivityResultContracts.PickMultipleVisualMedia(9), request, fallback) { deliverVisual(token, it) }
+            HostPlugins.launchForResult(ActivityResultContracts.PickMultipleVisualMedia(maxCount), request, fallback) { deliverVisual(token, it) }
         } else {
             HostPlugins.launchForResult(ActivityResultContracts.PickVisualMedia(), request, fallback) { deliverVisual(token, listOfNotNull(it)) }
         }
@@ -75,15 +76,20 @@ internal object MediaPickers : HostListener {
         }
     }
 
-    /** Writes the photo or video to [outputUri]; replies whether the camera saved one. */
-    fun launchCamera(video: Boolean, outputUri: Uri, callback: (Boolean) -> Unit) = HostPlugins.runOnMain {
+    /**
+     * Writes the photo or video to [outputUri]; replies whether the camera saved one. [maxSeconds] above 0 asks the
+     * camera app to stop recording at that length.
+     */
+    fun launchCamera(video: Boolean, maxSeconds: Int, outputUri: Uri, callback: (Boolean) -> Unit) = HostPlugins.runOnMain {
         val token = begin()
         camera = callback
         val unavailable = { deliverCamera(token, false) }
         if (video) {
             val contract = object : ActivityResultContracts.CaptureVideo() {
                 override fun createIntent(context: Context, input: Uri): Intent =
-                    super.createIntent(context, input).putExtra(MediaStore.EXTRA_DURATION_LIMIT, MediaPlugin.maxCameraVideoSeconds)
+                    super.createIntent(context, input).apply {
+                        if (maxSeconds > 0) putExtra(MediaStore.EXTRA_DURATION_LIMIT, maxSeconds)
+                    }
             }
             HostPlugins.launchForResult(contract, outputUri, unavailable) { deliverCamera(token, it) }
         } else {

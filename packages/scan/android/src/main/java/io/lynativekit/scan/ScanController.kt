@@ -45,9 +45,9 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Android 原生实时相机扫码与相册二维码识别控制器：
- * - 基于系统 Camera2 + TextureView 渲染实时取景，支持闪光灯常亮（Torch）与连续自动对焦；
- * - 基于纯 Java ZXing QRCodeReader 在后台线程识别实时预览帧与相册图片，无 GMS 依赖、无额外 .so 体积。
+ * Live camera QR scanning and album QR recognition:
+ * - Camera2 + TextureView live preview, with torch and continuous autofocus;
+ * - pure-Java ZXing QRCodeReader on a background thread for preview frames and album pictures (no GMS, no extra .so).
  */
 object ScanController {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -321,7 +321,7 @@ object ScanController {
                 }
             }, handler)
         } catch (_: Exception) {
-            // 相机预览表面已释放或被抢占时及时关闭 CameraDevice，避免后台常亮相机指示灯。
+            // Close the CameraDevice as soon as the preview surface is released or taken, so the camera light does not stay on in the background.
             try { camera.close() } catch (_: Exception) {}
             if (cameraDevice === camera) cameraDevice = null
         }

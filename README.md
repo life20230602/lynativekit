@@ -4,7 +4,7 @@ Native plugins for [Lynx](https://lynxjs.org) apps on Android and iOS, published
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English | [简体中文](README.zh-CN.md)
+English | [Simplified Chinese](README.zh-CN.md)
 
 ## Features
 
@@ -20,7 +20,7 @@ English | [简体中文](README.zh-CN.md)
 | Package | Description | Android | iOS |
 |---|---|:---:|:---:|
 | [`@lynativekit/core`](packages/core/README.md) | Shared host bridge: names table, module lookup, events, Sparkling method calls | ✓ | ✓ |
-| [`@lynativekit/notify`](packages/notify/README.md) | Local message notifications, notification taps, network changes, background support | ✓ | ✓ |
+| [`@lynativekit/notify`](packages/notify/README.md) | Local notifications, notification taps, network changes, keep-alive support | ✓ | ✓ |
 | [`@lynativekit/call`](packages/call/README.md) | Voice and video calls on the Agora Web SDK in a system WebView, `<agora-video>` element | ✓ | ✓ |
 | [`@lynativekit/media`](packages/media/README.md) | Photo, camera and document pickers, saving and sharing, opening files in other apps | ✓ | ✓ |
 | [`@lynativekit/scan`](packages/scan/README.md) | QR code scanning with a `<qr-camera>` element, torch and album recognition | ✓ | ✓ |
@@ -164,7 +164,7 @@ Lifecycle events, permission prompts and activity results reach the plugins thro
 
 ### iOS
 
-1. Register the module classes on the `LynxConfig` used for the business view, and the element classes as UI components:
+1. Register the module classes on the `LynxConfig` used for the app's LynxView, and the element classes as UI components:
 
    ```swift
    config.register(NotifyModule.self)
@@ -248,7 +248,7 @@ HostPlugins.names = HostNames.fromJSON(data) ?? HostNames()
 configure({ names: hostNames });
 ```
 
-Method names cannot be changed. Android dispatches by the Kotlin function name, and iOS uses the same names to keep one contract. Keep method codes such as `notify.showMessage` at their defaults. `global.*` and `node.*` codes are read by JS only.
+Method names cannot be changed. Android dispatches by the Kotlin function name, and iOS uses the same names to keep one contract. Keep method codes such as `notify.show` at their defaults. `node.*` codes are read by JS only.
 
 ## Security
 

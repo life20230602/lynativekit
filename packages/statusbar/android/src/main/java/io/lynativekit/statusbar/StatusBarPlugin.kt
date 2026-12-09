@@ -74,7 +74,7 @@ object StatusBarPlugin {
     fun isFullscreen(): Boolean = fullscreen
 
     /**
-     * Wraps the business view in a frame that pads for the system bars, display cutout and keyboard (none while
+     * Wraps the app's LynxView in a frame that pads for the system bars, display cutout and keyboard (none while
      * fullscreen). Use it as the Activity content when the plugin manages the window. Re-applies the status icon shade
      * when system UI hands the bars back (permission dialogs, notification shade, some ROM gestures reset it).
      */

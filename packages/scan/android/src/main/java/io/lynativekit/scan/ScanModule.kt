@@ -18,8 +18,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import io.lynativekit.core.HostPlugins
 
 /**
- * 扫码模块（默认模块名 `HostScan`），与 iOS 同一 JS 契约：相机权限查询/申请、闪光灯、系统设置跳转、相册选图识别二维码。
- * 实时识别结果经 scanCode 事件（默认 `hostScanCode`）`{text}` 交给 JS，取景画面是 `<qr-camera>` 元素。
+ * Scan module (default module name `HostScan`), same JS contract as iOS: camera permission state and request, torch, system settings, QR codes in album pictures.
+ * Live results reach JS as the scanCode event (default `hostScanCode`) `{text}`; the viewfinder is the `<qr-camera>` element.
  */
 class ScanModule(context: Context) : LynxModule(context) {
     private fun prefs() = mContext.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

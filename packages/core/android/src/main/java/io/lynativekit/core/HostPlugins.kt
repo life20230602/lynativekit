@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The one place plugins reach the host through. The host sets [names] (optional) before registering modules,
- * calls [attach] from the business Activity's onCreate and [onNewIntent] from its onNewIntent; everything else
+ * calls [attach] from the host Activity's onCreate and [onNewIntent] from its onNewIntent; everything else
  * (lifecycle, activity results, permission prompts, global events) goes through here.
  */
 object HostPlugins {
@@ -52,7 +52,7 @@ object HostPlugins {
     fun isResumed(): Boolean = host() != null && resumed
 
     /**
-     * Call from the business Activity's onCreate, after super.onCreate. [launchIntent] is the Intent that started
+     * Call from the host Activity's onCreate, after super.onCreate. [launchIntent] is the Intent that started
      * it (notification taps are read from it). A newer host replaces an older one.
      */
     @JvmStatic
@@ -68,7 +68,7 @@ object HostPlugins {
         if (launchIntent != null) listeners.forEach { safely { it.onIntent(host, launchIntent, true) } }
     }
 
-    /** Call from the business Activity's onNewIntent. */
+    /** Call from the host Activity's onNewIntent. */
     @JvmStatic
     fun onNewIntent(host: PluginHost, intent: Intent) {
         if (current?.get() !== host) return
@@ -95,12 +95,12 @@ object HostPlugins {
     /** Sends a global event with a literal name and argument list, on the main thread. */
     @JvmStatic
     fun emitNamed(name: String, params: JavaOnlyArray) {
-        runOnMain { host()?.takeIf { it.hasBusinessView() }?.sendGlobalEvent(name, params) }
+        runOnMain { host()?.takeIf { it.hasLynxView() }?.sendGlobalEvent(name, params) }
     }
 
-    /** True when the host currently shows a business LynxView. */
+    /** True when the host currently shows a loaded LynxView. */
     @JvmStatic
-    fun hasBusinessView(): Boolean = host()?.hasBusinessView() == true
+    fun hasLynxView(): Boolean = host()?.hasLynxView() == true
 
     /**
      * Launches [contract] on the host Activity and delivers its result once. Registered through the Activity's
@@ -140,7 +140,7 @@ object HostPlugins {
         launchForResult(ActivityResultContracts.RequestPermission(), permission, { callback(false) }) { granted -> callback(granted) }
     }
 
-    /** Adds a reader for business bundle files (the resPack plugin registers the sealed hot-update version). */
+    /** Adds a reader for app bundle files (the resPack plugin registers the sealed hot-update version). */
     @JvmStatic
     fun addBundleFileReader(reader: BundleFileReader) {
         if (!readers.contains(reader)) readers.add(0, reader)

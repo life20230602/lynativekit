@@ -7,9 +7,10 @@ import com.lynx.tasm.provider.LynxResourceRequest
 import com.lynx.tasm.provider.LynxResourceResponse
 
 /**
- * DYNAMIC_COMPONENT 资源提供者：把壳里写死的占位地址（[placeholder]，默认 https://res.bundle.invalid/main.lynx.bundle）
- * 解析成已封存的热更新版本入口，没有或校验不过就用 APK 内置的 [builtinAsset]（默认 null：没有封存版本时加载失败）。
- * 不联网。除了这个占位地址的任何动态组件请求都直接失败。
+ * DYNAMIC_COMPONENT resource provider: resolves the placeholder URL the app imports ([placeholder], default
+ * https://res.bundle.invalid/main.lynx.bundle) to the entry of the sealed active version; when there is none or it
+ * fails its check, the APK asset [builtinAsset] is used (default null: the load fails without a sealed version).
+ * No network access. Any other dynamic-component request fails.
  */
 class ResBundleProvider @JvmOverloads constructor(
     context: Context,
@@ -42,8 +43,9 @@ class ResBundleProvider @JvmOverloads constructor(
 
     companion object {
         /**
-         * LynxResourceLoader 只认 LynxView 自己的运行时选项里的提供者（LynxEnv 全局表只进上下文登记表，动态组件不走它），
-         * 而 Sparkling 创建 LynxView 时不留入口，所以在加载前经反射把提供者放进该 LynxView 的选项。
+         * LynxResourceLoader only uses providers in the LynxView's own runtime options (the global LynxEnv table only reaches
+         * the context registry, which dynamic components do not use), and hosts such as Sparkling create the LynxView without
+         * a hook for them, so the provider is put into that LynxView's options by reflection before it loads.
          */
         fun install(view: com.lynx.tasm.LynxView, provider: ResBundleProvider): Boolean = try {
             val renderField = com.lynx.tasm.LynxView::class.java.getDeclaredField("mLynxTemplateRender").apply { isAccessible = true }

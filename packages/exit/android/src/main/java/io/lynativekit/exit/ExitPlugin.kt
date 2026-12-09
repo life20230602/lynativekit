@@ -28,8 +28,8 @@ object ExitPlugin {
     var onUnhandledBack: (Activity) -> Unit = { it.moveTaskToBack(true) }
 
     /**
-     * `reloadPage`: rebuild the page (process and stored login stay). Return false when it cannot; the default
-     * recreates the host Activity, which must then load the business bundle again from onCreate.
+     * `reloadPage`: rebuild the page (the process and its stored data stay). Return false when it cannot; the default
+     * recreates the host Activity, which must then load the app's Lynx bundle again from onCreate.
      */
     @JvmStatic
     var reloader: (Activity) -> Boolean = { activity ->
@@ -74,7 +74,7 @@ object ExitPlugin {
         val activity = host.activity
         activity.onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (HostPlugins.host() !== host || !host.hasBusinessView()) {
+                if (HostPlugins.host() !== host || !host.hasLynxView()) {
                     onUnhandledBack(activity)
                     return
                 }

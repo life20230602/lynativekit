@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/media",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Album, camera and document pickers, saving and sharing images and text, opening files in other apps for Lynx apps.",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@lynativekit/core": "0.2.0"
+    "@lynativekit/core": "0.3.0"
   },
   "scripts": {
     "build": "tsc -b",

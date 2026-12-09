@@ -10,8 +10,8 @@ import com.lynx.tasm.behavior.LynxProp
 import com.lynx.tasm.behavior.ui.LynxUI
 
 /**
- * `<qr-camera active="true" torch="false"/>` 实时相机扫码取景组件：
- * 使用 TextureView 承载 Camera2 实时画面，保证上层 Lynx 遮罩、扫描线与按钮正常透明叠加。
+ * `<qr-camera active="true" torch="false"/>` live camera viewfinder for scanning:
+ * a TextureView carries the Camera2 preview so Lynx overlays (mask, scan line, buttons) composite over it correctly.
  */
 class ScanCameraView(context: LynxContext) :
     LynxUI<FrameLayout>(context),

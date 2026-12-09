@@ -11,7 +11,7 @@ static void LNKClearUndoManager(NSUndoManager *undoManager) {
   if (!undoManager) {
     return;
   }
-  // 撤销/重做进行中禁止同步清空栈，延迟至下一主线程轮次避免 UIKit 内部崩溃。
+  // Clearing the stack during undo / redo crashes inside UIKit, so it is deferred to the next main-loop turn.
   if (undoManager.isUndoing || undoManager.isRedoing) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [undoManager removeAllActions];
@@ -20,6 +20,10 @@ static void LNKClearUndoManager(NSUndoManager *undoManager) {
     [undoManager removeAllActions];
   }
 }
+
+// LNKInput.nativeSecureTextEntry: off by default, so type="password" only changes the keyboard and the page draws its
+// own mask over transparent text.
+static BOOL gLNKNativeSecureTextEntry = NO;
 
 static NSString *LNKTruncateToMaxLength(NSString *text, NSInteger maxLength) {
   if (!text || maxLength <= 0 || (NSInteger)text.length <= maxLength) {
@@ -33,7 +37,7 @@ static NSString *LNKTruncateToMaxLength(NSString *text, NSInteger maxLength) {
   return [text substringToIndex:limit];
 }
 
-// 本项目 input-filter 语义：删除所有匹配正则的字符（如 "[^0-9]" 只保留数字），与 Android 宿主一致。
+// input-filter semantics: every character matching the pattern is deleted (for example "[^0-9]" keeps digits only), as on Android.
 static NSString *LNKRemoveRegexMatches(NSString *text, NSRegularExpression *regex) {
   if (!regex || text.length == 0) {
     return text ?: @"";
@@ -41,8 +45,8 @@ static NSString *LNKRemoveRegexMatches(NSString *text, NSRegularExpression *rege
   return [regex stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
 }
 
-// 对一次插入求过滤结果：返回 nil 表示原样接受。先对插入后的完整文本求值以正确处理 "^\\s" 等锚点规则；
-// 若匹配波及插入区以外的既有文本，回退为只过滤插入片段，绝不改动既有文本。range 须已校验合法。
+// Filters one insertion; nil means accept as is. The whole text after the insertion is evaluated so anchored rules such as
+// "^\\s" work; if a match would touch existing text outside the insertion, only the inserted part is filtered. range must be valid.
 static NSString *LNKFilterInsertion(NSRegularExpression *regex, NSString *current, NSRange range, NSString *insert) {
   if (!regex || insert.length == 0) {
     return nil;
@@ -151,6 +155,14 @@ static UIFont *LNKInputFont(CGFloat size, NSUInteger weight) {
   BOOL _defaultValueApplied;
 }
 
++ (BOOL)nativeSecureTextEntry {
+  return gLNKNativeSecureTextEntry;
+}
+
++ (void)setNativeSecureTextEntry:(BOOL)nativeSecureTextEntry {
+  gLNKNativeSecureTextEntry = nativeSecureTextEntry;
+}
+
 - (void)dealloc {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
@@ -160,7 +172,7 @@ static UIFont *LNKInputFont(CGFloat size, NSUInteger weight) {
   textField.autoresizesSubviews = NO;
   textField.clipsToBounds = YES;
   textField.delegate = self;
-  // 红线：iOS 密码统一用 IosPasswordMask 自绘圆点 + 透明文字层，严禁开启原生 secureTextEntry。
+  // type="password" keeps secureTextEntry off unless LNKInput.nativeSecureTextEntry is YES (see applyKeyboardType).
   textField.secureTextEntry = NO;
   _fontSize = 14;
   _maxLength = NSIntegerMax;
@@ -183,7 +195,7 @@ static UIFont *LNKInputFont(CGFloat size, NSUInteger weight) {
   self.view.padding = self.padding;
 }
 
-// 宿主写值统一按 input-filter 与 maxlength 重整（与 Android setText 经过 InputFilter 一致）。
+// Text written by the element itself goes through input-filter and maxlength (as Android setText goes through InputFilter).
 - (NSString *)sanitizedText:(NSString *)text {
   NSString *next = LNKRemoveRegexMatches(text ?: @"", _inputFilterRegex);
   if (_maxLength > 0 && _maxLength < NSIntegerMax && (NSInteger)next.length > _maxLength) {
@@ -202,7 +214,7 @@ LYNX_PROP_SETTER("value", setValue, NSString *) {
   _wasComposing = (self.view.markedTextRange != nil);
 }
 
-// 官方 Lynx 4.0 default-value：仅首次、且输入框当前为空时写入初始文本，不覆盖已有内容。
+// Lynx 4.0 default-value: written once, only while the input is empty; never overwrites existing text.
 LYNX_PROP_SETTER("default-value", setDefaultValue, NSString *) {
   if (requestReset || _defaultValueApplied || ![value isKindOfClass:[NSString class]] || value.length == 0) {
     return;
@@ -218,12 +230,12 @@ LYNX_PROP_SETTER("default-value", setDefaultValue, NSString *) {
 }
 
 LYNX_PROP_SETTER("maxlength", setMaxLength, NSInteger) {
-  // 防止 undefined/0/负数锁死输入，非正数或重置时回退到不限长。
+  // undefined / 0 / negative values must not lock the input: non-positive or reset means no limit.
   _maxLength = (!requestReset && value > 0) ? value : NSIntegerMax;
 }
 
-// 官方 Lynx input type：text / number / digit / tel / email / password。
-// password 仅切换键盘与输入辅助，始终保持 secureTextEntry = NO（密文由 IosPasswordMask 自绘）。
+// Lynx input types: text / number / digit / tel / email / password.
+// password switches the keyboard and input traits; the text is masked natively only when LNKInput.nativeSecureTextEntry is YES.
 - (void)applyKeyboardType {
   UITextField *field = self.view;
   NSString *type = _inputType ?: @"text";
@@ -247,20 +259,21 @@ LYNX_PROP_SETTER("maxlength", setMaxLength, NSInteger) {
   UITextSpellCheckingType spelling = plain ? UITextSpellCheckingTypeDefault : UITextSpellCheckingTypeNo;
   UITextSmartQuotesType quotes = plain ? UITextSmartQuotesTypeDefault : UITextSmartQuotesTypeNo;
   UITextSmartDashesType dashes = plain ? UITextSmartDashesTypeDefault : UITextSmartDashesTypeNo;
-  BOOL changed = field.keyboardType != keyboard || field.autocapitalizationType != capitalization ||
+  BOOL secure = gLNKNativeSecureTextEntry && [type isEqualToString:@"password"];
+  BOOL changed = field.secureTextEntry != secure || field.keyboardType != keyboard || field.autocapitalizationType != capitalization ||
                  field.autocorrectionType != correction || field.spellCheckingType != spelling ||
                  field.smartQuotesType != quotes || field.smartDashesType != dashes;
   if (!changed) {
     return;
   }
-  field.secureTextEntry = NO;
+  field.secureTextEntry = secure;
   field.keyboardType = keyboard;
   field.autocapitalizationType = capitalization;
   field.autocorrectionType = correction;
   field.spellCheckingType = spelling;
   field.smartQuotesType = quotes;
   field.smartDashesType = dashes;
-  // 聚焦中切换（如密码明文/密文切换）时即时刷新键盘面板，不丢焦点。
+  // Switching while focused (for example showing / hiding a password) refreshes the keyboard without losing focus.
   if ([field isFirstResponder]) {
     [field reloadInputViews];
   }
@@ -310,14 +323,14 @@ LYNX_PROP_SETTER("input-filter", setInputFilter, NSString *) {
   }
   _inputFilterPattern = [pattern copy];
   NSError *error = nil;
-  // 非法正则安全忽略（regex 为 nil 即不过滤），绝不抛异常。
+  // An invalid pattern is ignored (nil regex means no filter); never throws.
   _inputFilterRegex = pattern ? [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:&error] : nil;
   if (error) {
     _inputFilterRegex = nil;
   }
-  // input-filter 参与 password 键盘选择（数字密码），联动刷新键盘。
+  // input-filter takes part in choosing the password keyboard (numeric password), so refresh the keyboard.
   [self applyKeyboardType];
-  // 已有文本按新规则重整；组字期间不动文本，避免打断输入法。
+  // Existing text is re-run through the new rules; not while composing, so the IME is not interrupted.
   if (self.view.markedTextRange == nil) {
     NSString *current = self.view.text ?: @"";
     NSString *next = [self sanitizedText:current];
@@ -438,7 +451,7 @@ LYNX_PROP_SETTER("-x-placeholder-font-weight", setXPlaceholderFontWeight, NSUInt
   if (textField.markedTextRange != nil) {
     return YES;
   }
-  // input-filter：非组字态下删除插入内容中的非法字符；需改写时手动落字、定位光标并补发 input 事件。
+  // input-filter: outside composition, invalid characters are removed from the insertion; when the text must change, it is written by hand, the caret placed and the input event sent.
   NSString *filtered = LNKFilterInsertion(_inputFilterRegex, current, range, string ?: @"");
   if (filtered != nil) {
     if (filtered.length == 0 && range.length == 0) {
@@ -481,7 +494,7 @@ LYNX_PROP_SETTER("-x-placeholder-font-weight", setXPlaceholderFontWeight, NSUInt
     return;
   }
   NSString *current = self.view.text ?: @"";
-  // 组字确认后的文本未经过 shouldChange 过滤，这里按 input-filter 与 maxlength 统一重整。
+  // Text committed from composition skipped shouldChange filtering, so input-filter and maxlength are applied here.
   NSString *sanitized = [self sanitizedText:current];
   if (![sanitized isEqualToString:current]) {
     current = sanitized;
@@ -500,7 +513,7 @@ LYNX_PROP_SETTER("-x-placeholder-font-weight", setXPlaceholderFontWeight, NSUInt
   BOOL isComposing = (self.view.markedTextRange != nil);
   NSString *current = [self.view text] ?: @"";
   if (!isComposing && _wasComposing && _inputFilterRegex) {
-    // 刚结束组字：组字文本绕过了 shouldChange 过滤，补一次正则重整。
+    // Composition just ended: the composed text bypassed shouldChange filtering, so re-run the filter once.
     NSString *filtered = LNKRemoveRegexMatches(current, _inputFilterRegex);
     if (![filtered isEqualToString:current]) {
       current = filtered;
@@ -558,7 +571,7 @@ LYNX_UI_METHOD(focus) {
   }
 }
 
-// 官方 Lynx setSelectionRange：读取 selectionStart / selectionEnd 并夹到 [0, 文本长度]。
+// Lynx setSelectionRange: reads selectionStart / selectionEnd and clamps them to [0, text length].
 LYNX_UI_METHOD(setSelectionRange) {
   NSInteger length = (NSInteger)(self.view.text ?: @"").length;
   id startRaw = params[@"selectionStart"];
@@ -579,7 +592,7 @@ LYNX_UI_METHOD(setSelectionRange) {
   return !_disabled;
 }
 
-// 回车 / 键盘动作键：派发 confirm（携带 value）并返回 NO，由 JS bindconfirm 决定提交或收起键盘，不擅自失焦。
+// Enter / keyboard action key: dispatch confirm (with value) and return NO; JS bindconfirm decides whether to submit or close the keyboard, focus is never dropped here.
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
   [self emitEvent:@"confirm" detail:@{@"value" : textField.text ?: @""}];
   return NO;
@@ -632,7 +645,7 @@ LYNX_UI_METHOD(setSelectionRange) {
 - (void)layoutDidFinished {
   CGFloat width = MAX(self.view.bounds.size.width, 0);
   _placeholder.frame = CGRectMake(0, 10, width, 22);
-  // 零尺寸 bounds 期间写入的文本保持不变，排版完成后仅同步 placeholder 可见性。
+  // Text written while the bounds are zero-sized is left alone; after layout only the placeholder visibility is synced.
   _placeholder.hidden = self.view.text.length > 0 || self.view.markedTextRange != nil;
 }
 
@@ -664,7 +677,7 @@ LYNX_PROP_SETTER("placeholder", setTextAreaPlaceholder, NSString *) {
 }
 
 LYNX_PROP_SETTER("maxlength", setTextAreaMaxLength, NSInteger) {
-  // 防止 undefined/0/负数把多行框锁死为不可输入。
+  // undefined / 0 / negative values must not lock the text area: non-positive means no limit.
   _maxLength = (!requestReset && value > 0) ? value : 4096;
 }
 

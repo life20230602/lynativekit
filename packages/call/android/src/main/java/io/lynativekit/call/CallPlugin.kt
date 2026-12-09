@@ -18,16 +18,17 @@ import io.lynativekit.core.PluginHost
  * slot, local picture-in-picture at the local slot's position, so the local slot's background should be transparent).
  */
 object CallPlugin {
-    /** Path of the web SDK inside the business bundle / APK assets. */
+    /** Path of the web SDK inside the app's Lynx bundle / APK assets. */
     @JvmStatic
     var sdkPath: String = "static/rtc/agora-rtc-sdk-ng.min.js"
 
-    /** Foreground-service notification texts while a call runs in the background. */
+    /** Channel name of the foreground-service notification shown while a call runs. */
     @JvmStatic
-    var serviceChannelName: String = "通话"
+    var serviceChannelName: String = "Calls"
 
+    /** Text of that notification (its title is the app name). */
     @JvmStatic
-    var serviceText: String = "通话进行中"
+    var serviceText: String = "Call in progress"
 
     /** Small icon for the call notification; 0 uses the app icon. */
     @JvmStatic

@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/call",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Voice and video calls for Lynx apps on the Agora web SDK inside a system WebView, with an <agora-video> element.",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@lynativekit/core": "0.2.0"
+    "@lynativekit/core": "0.3.0"
   },
   "scripts": {
     "build": "tsc -b",

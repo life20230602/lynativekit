@@ -7,9 +7,9 @@ import PhotosUI
 import UIKit
 import Vision
 
-/// 扫码模块（默认模块名 `HostScan`）与 `<qr-camera active torch>` 取景元件（``LNKScanCameraUI``）：
-/// 相机权限、手电筒、打开系统设置、用 Vision 识别相册里的二维码；实时识别结果经 scanCode 事件（默认 `hostScanCode`，`{text}`）交 JS。
-/// `cameraPermission` 遇到未决定只回 `explain`，不弹授权框；`requestCamera` 才弹。
+/// Scan module (default module name `HostScan`) and the `<qr-camera active torch>` viewfinder element (``LNKScanCameraUI``):
+/// camera permission, torch, system settings, and QR codes in album pictures through Vision; live results reach JS as the scanCode event (default `hostScanCode`, `{text}`).
+/// `cameraPermission` answers `explain` when undecided and never prompts; `requestCamera` prompts.
 @objc(LNKScanModule)
 public class ScanModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("scan") }

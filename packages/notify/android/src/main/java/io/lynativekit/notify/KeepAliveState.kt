@@ -1,14 +1,14 @@
 package io.lynativekit.notify
 
 /**
- * On/off bookkeeping for [InboxService]. No Android types, so it can be reasoned about (and tested) on its own.
+ * On/off bookkeeping for [KeepAliveService]. No Android types, so it can be reasoned about (and tested) on its own.
  *
  * Two things make a plain boolean not enough:
  * - Android 12+ only lets a foreground service start while the app is visible, so a request made in the background
  *   has to wait for the next time the Activity is shown.
  * - Starting a service is asynchronous: an "off" that arrives before the service came up must stop it right after.
  */
-internal class InboxState {
+internal class KeepAliveState {
     enum class Begin { NOTHING, NOW, WHEN_SHOWN }
     enum class End { NOTHING, AFTER_BEGIN, NOW }
 
@@ -27,7 +27,7 @@ internal class InboxState {
     @Synchronized
     fun isWaitingForShown(): Boolean = wanted && waitingForShown && !isRunning()
 
-    /** JS turned the B face switch on. */
+    /** JS turned keep-alive on. */
     @Synchronized
     fun want(shown: Boolean): Begin {
         wanted = true
@@ -61,7 +61,7 @@ internal class InboxState {
         return Begin.NOW
     }
 
-    /** JS turned the switch off, or the Activity holding the business JS is gone. */
+    /** JS turned keep-alive off, or the Activity holding the LynxView is gone. */
     @Synchronized
     fun unwant(): End {
         wanted = false
@@ -82,7 +82,7 @@ internal class InboxState {
 
     /**
      * The service received its start command. Returns true when it must stop itself at once: switched off meanwhile,
-     * or no Activity holds the business JS any more (then a later "shown" starts it again if still wanted).
+     * or no Activity holds the LynxView any more (then a later "shown" starts it again if still wanted).
      */
     @Synchronized
     fun commanded(hostAlive: Boolean): Boolean {

@@ -38,7 +38,8 @@ class ExitModule(context: Context) : LynxModule(context) {
     }
 
     /**
-     * Plays an https voice (kind "voice", MediaPlayer) or hands an https video (kind "video") to the system player.
+     * Plays an https audio file (any kind other than "video", MediaPlayer) or hands an https video (kind "video") to the
+     * system player.
      * Answers "ok" once playback started or the player opened, "fail" otherwise.
      */
     @LynxMethod
@@ -73,7 +74,7 @@ class ExitModule(context: Context) : LynxModule(context) {
                 val player = MediaPlayer()
                 audio = player
                 player.setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_UNKNOWN).build(),
                 )
                 player.setDataSource(activity, remote)
                 player.setOnPreparedListener {

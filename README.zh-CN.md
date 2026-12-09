@@ -13,14 +13,14 @@
 - 一个 Gradle 脚本和一个 Podfile 辅助方法即可把已安装的包接入原生工程。
 - 基于 Promise 的 JS API，结果和事件订阅均有类型。
 - 模块名、事件名和方法名可通过统一的名字表配置。
-- 原生代码只提供设备能力，业务逻辑保留在 JS。
+- 原生代码只提供设备能力，应用逻辑保留在 JS。
 
 ## 包列表
 
 | 包 | 说明 | Android | iOS |
 |---|---|:---:|:---:|
 | [`@lynativekit/core`](packages/core/README.md) | 公共宿主桥接：名字表、模块查找、事件、Sparkling 方法调用 | ✓ | ✓ |
-| [`@lynativekit/notify`](packages/notify/README.md) | 本地消息通知、通知点击、网络变化、后台支持 | ✓ | ✓ |
+| [`@lynativekit/notify`](packages/notify/README.md) | 本地通知、通知点击、网络变化、保活支持 | ✓ | ✓ |
 | [`@lynativekit/call`](packages/call/README.md) | 基于系统 WebView 中声网 Web SDK 的语音和视频通话，`<agora-video>` 元件 | ✓ | ✓ |
 | [`@lynativekit/media`](packages/media/README.md) | 相册、相机和文件选择，保存与分享，用其他应用打开文件 | ✓ | ✓ |
 | [`@lynativekit/scan`](packages/scan/README.md) | 二维码扫描：`<qr-camera>` 元件、手电筒、相册识别 | ✓ | ✓ |
@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity(), PluginHost {
 
 ### iOS
 
-1. 在业务页面使用的 `LynxConfig` 上登记模块类，并把元件类登记为 UI 组件：
+1. 在应用 LynxView 使用的 `LynxConfig` 上登记模块类，并把元件类登记为 UI 组件：
 
    ```swift
    config.register(NotifyModule.self)
@@ -248,7 +248,7 @@ HostPlugins.names = HostNames.fromJSON(data) ?? HostNames()
 configure({ names: hostNames });
 ```
 
-方法名不能更改。Android 按 Kotlin 函数名派发，iOS 为保持同一契约也使用相同的名字。`notify.showMessage` 等方法代号须保持默认值。`global.*` 和 `node.*` 代号只由 JS 读取。
+方法名不能更改。Android 按 Kotlin 函数名派发，iOS 为保持同一契约也使用相同的名字。`notify.show` 等方法代号须保持默认值。`node.*` 代号只由 JS 读取。
 
 ## 安全
 

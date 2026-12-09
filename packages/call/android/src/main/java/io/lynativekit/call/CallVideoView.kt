@@ -8,8 +8,8 @@ import com.lynx.tasm.behavior.LynxProp
 import com.lynx.tasm.behavior.ui.LynxUI
 
 /**
- * `<agora-video local="true"/>` 与 `<agora-video uid="…"/>` 视频渲染槽位：
- * 向 `RtcWebHost` 注册/同步本端与对端视图坐标，由单个 WebRTC `WebView` 渲染本端预览与对端视频画面。
+ * Video slots `<agora-video local="true"/>` and `<agora-video uid="…"/>`: they register their position with
+ * `RtcWebHost` and keep it in sync; one WebRTC `WebView` renders the local preview and the remote video into them.
  */
 class CallVideoView(context: LynxContext) :
     LynxUI<FrameLayout>(context),
@@ -23,8 +23,8 @@ class CallVideoView(context: LynxContext) :
     override val remoteUid: Long get() = uidValue
     override val hostView: FrameLayout get() = mView
 
-    // 注意：LynxUI 父类构造器会直接回调 createView()，此时子类属性尚未初始化，
-    // 因此直接由 this 实现监听接口，严禁在此处引用子类字段属性。
+    // The LynxUI constructor calls createView() before this class's properties are initialized, so `this` implements
+    // the listener interfaces and nothing here may read a property of this class.
     override fun createView(context: Context): FrameLayout = FrameLayout(context).also { frame ->
         frame.addOnAttachStateChangeListener(this)
         frame.addOnLayoutChangeListener(this)

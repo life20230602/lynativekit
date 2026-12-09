@@ -25,7 +25,7 @@ export interface PickedAsset {
   coverBase64?: string;
   /** Video duration in seconds. */
   seconds?: number;
-  /** Images: the unscaled original kept for "send original". */
+  /** Images: the unscaled original, kept when it is within the host's size limit. */
   originUri?: string;
   originSize?: number;
   overLimit?: OverLimitReason;
@@ -38,10 +38,16 @@ export interface PickedAsset {
 export interface PickResult {
   cancelled?: boolean;
   permissionDenied?: boolean;
-  /** Camera video longer than the host's limit. */
+  /** Camera video longer than the requested limit. */
   tooLong?: boolean;
   error?: string;
   assets?: PickedAsset[];
+}
+
+/** Options of {@link Media.captureCamera}. */
+export interface CaptureOptions {
+  /** Longest video in seconds; 0 for no limit. A video longer than this (plus one second) resolves with `tooLong`. */
+  maxSeconds?: number;
 }
 
 /** `"image"`, `"video"`, or anything else for both. */
@@ -90,8 +96,15 @@ export const Media = {
   /** System document picker. */
   pickDocuments: async (multiple: boolean): Promise<PickResult> => asPick(await callHost('media', 'pickDocuments', multiple)),
 
-  /** System camera: `"video"` records (limited length), anything else takes a photo. */
-  captureCamera: async (mode: 'photo' | 'video'): Promise<PickResult> => asPick(await callHost('media', 'captureCamera', mode)),
+  /**
+   * System camera: `"video"` records, anything else takes a photo. `maxSeconds` limits the video length (0: no
+   * limit); without it the host's `MediaPlugin.maxCameraVideoSeconds` applies (default 0).
+   */
+  captureCamera: async (mode: 'photo' | 'video', options?: CaptureOptions): Promise<PickResult> => {
+    const max = options?.maxSeconds;
+    const seconds = typeof max === 'number' && Number.isFinite(max) && max >= 0 ? Math.floor(max) : -1;
+    return asPick(await callHost('media', 'captureCamera', mode, seconds));
+  },
 
   /** Saves an image to the gallery. `base64` may carry a `data:` prefix. */
   saveImage: async (base64: string, mime: string): Promise<MediaCode> => asCode(await callHost('media', 'saveImage', base64, mime)),
@@ -166,7 +179,7 @@ export const MediaMethods = {
   openFile: (path: string, mime: string, name: string): Promise<SparklingResponse<{ result?: string }>> =>
     callSparkling('openFile', { path, mime, name }),
 
-  /** Decodes a downloaded Ogg/Opus voice file to WAV next to it; `data.path` is the WAV. */
+  /** Decodes a downloaded Ogg/Opus audio file to WAV next to it; `data.path` is the WAV. */
   decodeVoice: (path: string): Promise<SparklingResponse<{ path?: string }>> => callSparkling('decodeVoice', { path }),
 } as const;
 

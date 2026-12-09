@@ -50,7 +50,7 @@ Without the scripts, include `node_modules/@lynativekit/core/android` as the Gra
 
 ### Android
 
-The Activity that shows the business LynxView implements `PluginHost`:
+The Activity that shows the app's LynxView implements `PluginHost`:
 
 ```kotlin
 class MainActivity : ComponentActivity(), PluginHost {
@@ -75,11 +75,11 @@ class MainActivity : ComponentActivity(), PluginHost {
 }
 ```
 
-Override `hasBusinessView()` to return `false` while no business LynxView is loaded. Plugins do not send events then.
+Override `hasLynxView()` to return `false` while no LynxView is loaded. Plugins do not send events then.
 
 ### iOS
 
-Call `HostPlugins.attach(lynxView)` once the business LynxView exists, preferably before it loads. Call it again when the view is replaced.
+Call `HostPlugins.attach(lynxView)` once the app's LynxView exists, preferably before it loads. Call it again when the view is replaced.
 
 ## Usage
 
@@ -127,11 +127,11 @@ Types: `HostNameCode`, `HostPluginKey`, `HostMethodKey`, `HostEventKey`, `HostSp
 
 | Type | Description |
 |---|---|
-| `PluginHost` | Implemented by the host Activity: `activity`, `sendGlobalEvent(name, params)`, `hasBusinessView()`. |
+| `PluginHost` | Implemented by the host Activity: `activity`, `sendGlobalEvent(name, params)`, `hasLynxView()`. |
 | `HostPlugins` | `names`, `attach(host, launchIntent)`, `onNewIntent(host, intent)`, `addListener` / `removeListener`, `emit(eventCode, payload)`, `emitNamed(name, params)`, `launchForResult(contract, input, onUnavailable, callback)`, `requestPermission(permission, callback)`, `addBundleFileReader(reader)`, `readBundleFile(context, path)`, `registerModule(plugin, moduleClass)`. |
 | `HostNames` | `defaults()`, `fromJson(json)`, `of(map)`, `get(code)`, `module(plugin)`, `event(event)`, `with(overrides)`, `asMap()`. |
 | `HostListener` | Optional callbacks: `onAttached`, `onStarted`, `onResumed`, `onPaused`, `onStopped`, `onDestroyed(host, finishing)`, `onIntent(host, intent, coldStart)`. |
-| `BundleFileReader` | Reads a business bundle file by relative path. |
+| `BundleFileReader` | Reads a file of the app's Lynx bundle by relative path. |
 
 `launchForResult` and `requestPermission` use the Activity's `ActivityResultRegistry`, so the host does not forward results. `readBundleFile` tries the registered readers first, then the APK assets.
 

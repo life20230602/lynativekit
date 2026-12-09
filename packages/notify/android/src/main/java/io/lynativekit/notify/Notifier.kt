@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -23,21 +24,22 @@ import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 消息通知栏与点击跳转：
- * 1. 按会话 `groupKey` 维护最近最多 5 条消息折叠摘要（`InboxStyle` + `N 条新消息`），并与系统栏真实存活通知同步；
- * 2. 支持「声音」「震动」开关组合及 1.5s 防抖静默刷新；
- * 3. 点击通知唤起宿主 Activity（[NotifyPlugin.tapActivity]，建议 `singleTask`），载荷经 onCreate / onNewIntent 交回 JS。
+ * Posts and clears local notifications and hands taps back to JS.
+ *
+ * 1. One notification per `groupKey` (the notification tag). Up to [NotifyPlugin.maxGroupLines] recent lines are
+ *    folded into it with InboxStyle; lines are forgotten once the user dismisses the notification.
+ * 2. Each notification goes to a channel from [NotifyPlugin.channels]; `silent` posts it without sound or vibration.
+ * 3. A tap opens [NotifyPlugin.tapIntent] (use `singleTask` or `singleTop`); the payload is read in onCreate /
+ *    onNewIntent through [handleIntent] and kept until JS takes it.
  */
-object MessageNotifier {
-    private const val GROUP_ID = "host_messages_group"
-    private const val CHANNEL_SV = "host_msg_sv"
-    private const val CHANNEL_S = "host_msg_s"
-    private const val CHANNEL_V = "host_msg_v"
-    private const val CHANNEL_QUIET = "host_msg_quiet"
-
-    private const val NOTIFICATION_BASE_ID = 4200
-    private const val MAX_GROUP_LINES = 5
+object Notifier {
+    /** Every notification the plugin posts uses this id; the group key is the tag. */
+    private const val NOTIFICATION_ID = 4200
     private const val POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+
+    /** Channels and group created by 0.2.x, removed on install so they do not linger in system settings. */
+    private val LEGACY_CHANNELS = listOf("host_msg_sv", "host_msg_s", "host_msg_v", "host_msg_quiet", "host_inbox")
+    private const val LEGACY_GROUP = "host_messages_group"
 
     const val EXTRA_NOTIFICATION_TAP = "host_notification_tap"
     private const val EXTRA_GROUP_KEY = "host_notification_group_key"
@@ -45,9 +47,11 @@ object MessageNotifier {
     private val activeLines = ConcurrentHashMap<String, ArrayDeque<String>>()
     @Volatile
     private var channelsEnsured = false
-    /** 最近一次点开、还没被 JS 取走的通知载荷（JS 在 showMessage 时交的 tap，原样交回）。 */
+    /** The latest tapped notification's payload that JS has not taken yet. */
     @Volatile
     private var launchPayload: String? = null
+    @Volatile
+    private var wakeLock: PowerManager.WakeLock? = null
     private val lock = Any()
 
     fun hasPermission(context: Context): Boolean {
@@ -64,100 +68,84 @@ object MessageNotifier {
             if (channelsEnsured) return
             val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            manager.createNotificationChannelGroup(NotificationChannelGroup(GROUP_ID, NotifyPlugin.texts.channelGroup))
+            try {
+                LEGACY_CHANNELS.forEach { manager.deleteNotificationChannel(it) }
+                manager.deleteNotificationChannelGroup(LEGACY_GROUP)
+            } catch (_: Exception) {}
+            val group = NotifyPlugin.channelGroup
+            if (group != null) manager.createNotificationChannelGroup(NotificationChannelGroup(group.first, group.second))
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
-
-            val chSv = NotificationChannel(CHANNEL_SV, NotifyPlugin.texts.channelSoundVibration, NotificationManager.IMPORTANCE_HIGH).apply {
-                group = GROUP_ID
-                setSound(soundUri, audioAttrs)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 120L)
+            val channels = NotifyPlugin.channels.map { spec ->
+                NotificationChannel(spec.id, spec.name, spec.importance).apply {
+                    if (spec.description.isNotEmpty()) description = spec.description
+                    if (group != null) this.group = group.first
+                    if (spec.sound) setSound(soundUri, audioAttrs) else setSound(null, null)
+                    enableVibration(spec.vibration)
+                }
             }
-            val chS = NotificationChannel(CHANNEL_S, NotifyPlugin.texts.channelSound, NotificationManager.IMPORTANCE_HIGH).apply {
-                group = GROUP_ID
-                setSound(soundUri, audioAttrs)
-                enableVibration(false)
-            }
-            val chV = NotificationChannel(CHANNEL_V, NotifyPlugin.texts.channelVibration, NotificationManager.IMPORTANCE_HIGH).apply {
-                group = GROUP_ID
-                setSound(null, null)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 120L)
-            }
-            val chQuiet = NotificationChannel(CHANNEL_QUIET, NotifyPlugin.texts.channelQuiet, NotificationManager.IMPORTANCE_HIGH).apply {
-                group = GROUP_ID
-                setSound(null, null)
-                enableVibration(false)
-            }
-            manager.createNotificationChannels(listOf(chSv, chS, chV, chQuiet))
+            manager.createNotificationChannels(channels)
             channelsEnsured = true
         }
     }
 
-    /** 回 "ok"、"denied"（没有通知权限）或 "fail"。[tap] 是点通知时原样交回 JS 的载荷。 */
+    /** Returns "ok", "denied" (no notification permission) or "fail". [tap] is handed back to JS unchanged on tap. */
     fun show(
         context: Context,
         groupKey: String,
         title: String,
         body: String,
-        sound: Boolean,
-        vibration: Boolean,
+        channelId: String?,
+        silent: Boolean,
         tap: String,
     ): String {
         val appContext = context.applicationContext
         if (!hasPermission(appContext)) return "denied"
-        NetworkWatch.acquireShortPacketWake(appContext, 3_000L)
+        if (NotifyPlugin.wakeOnShowMs > 0L) acquireWake(appContext, NotifyPlugin.wakeOnShowMs)
         ensureChannels(appContext)
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return "fail"
+        val channel = NotifyPlugin.channel(channelId) ?: return "fail"
 
         val lines = synchronized(lock) {
-            syncDismissedTagLocked(manager, groupKey)
+            syncDismissedLocked(manager, groupKey)
             val deque = activeLines.getOrPut(groupKey) { ArrayDeque() }
             deque.addLast(body)
-            while (deque.size > MAX_GROUP_LINES) {
+            while (deque.size > NotifyPlugin.maxGroupLines.coerceAtLeast(1)) {
                 deque.removeFirst()
             }
             deque.toList()
         }
 
-        val channelId = when {
-            sound && vibration -> CHANNEL_SV
-            sound -> CHANNEL_S
-            vibration -> CHANNEL_V
-            else -> CHANNEL_QUIET
-        }
-
         val tapIntent = NotifyPlugin.tapIntent(appContext).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(EXTRA_NOTIFICATION_TAP, tap)
+            if (tap.isNotEmpty()) putExtra(EXTRA_NOTIFICATION_TAP, tap)
             putExtra(EXTRA_GROUP_KEY, groupKey)
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         val contentIntent = PendingIntent.getActivity(appContext, groupKey.hashCode(), tapIntent, pendingFlags)
 
-        val smallIcon = NotifyPlugin.smallIcon(appContext)
-        val builder = NotificationCompat.Builder(appContext, channelId)
-            .setSmallIcon(smallIcon)
+        val alerting = !silent && (channel.sound || channel.vibration)
+        val builder = NotificationCompat.Builder(appContext, channel.id)
+            .setSmallIcon(NotifyPlugin.smallIcon(appContext))
             .setContentTitle(title)
             .setContentText(body)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(priorityOf(channel.importance))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
-            .setSilent(!sound && !vibration)
+            .setSilent(!alerting)
             .setContentIntent(contentIntent)
+        NotifyPlugin.category?.let { builder.setCategory(it) }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && alerting) {
             var defaults = 0
-            if (sound) defaults = defaults or NotificationCompat.DEFAULT_SOUND
-            if (vibration) defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
+            if (channel.sound) defaults = defaults or NotificationCompat.DEFAULT_SOUND
+            if (channel.vibration) defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
             builder.setDefaults(defaults)
         }
 
@@ -174,64 +162,46 @@ object MessageNotifier {
         }
 
         return try {
-            manager.notify(groupKey, NOTIFICATION_BASE_ID, builder.build())
+            manager.notify(groupKey, NOTIFICATION_ID, builder.build())
             "ok"
         } catch (_: Exception) {
             "fail"
         }
     }
 
-    fun clearChannel(context: Context, channelId: String, channelType: Int) {
-        if (channelId.isEmpty()) return
+    /** Removes the notification of [groupKey] and forgets its folded lines. */
+    fun clear(context: Context, groupKey: String) {
+        if (groupKey.isEmpty()) return
         val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val keys = if (channelType == 1 || channelType == 2) {
-            listOf("chat_${channelType}_$channelId")
-        } else {
-            listOf("chat_1_$channelId", "chat_2_$channelId")
-        }
         synchronized(lock) {
-            for (key in keys) {
-                activeLines.remove(key)
-                try { manager.cancel(key, NOTIFICATION_BASE_ID) } catch (_: Exception) {}
-            }
+            activeLines.remove(groupKey)
+            try { manager.cancel(groupKey, NOTIFICATION_ID) } catch (_: Exception) {}
         }
     }
 
-    fun clearFriendRequests(context: Context) {
-        val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        synchronized(lock) {
-            activeLines.remove("friend_request")
-            try { manager.cancel("friend_request", NOTIFICATION_BASE_ID) } catch (_: Exception) {}
-        }
-    }
-
+    /** Removes every notification `show` posted (the keep-alive notification stays). */
     fun clearAll(context: Context) {
         val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         synchronized(lock) {
             val keys = activeLines.keys.toList()
             activeLines.clear()
             for (key in keys) {
-                try { manager.cancel(key, NOTIFICATION_BASE_ID) } catch (_: Exception) {}
+                try { manager.cancel(key, NOTIFICATION_ID) } catch (_: Exception) {}
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                // Also catches notifications posted before a process restart, which activeLines no longer knows.
                 try {
                     for (sbn in manager.activeNotifications) {
                         val tag = sbn.tag
-                        if (sbn.id == NOTIFICATION_BASE_ID && tag != null && isImNotificationTag(tag)) {
-                            manager.cancel(tag, NOTIFICATION_BASE_ID)
-                        }
+                        if (sbn.id == NOTIFICATION_ID && tag != null) manager.cancel(tag, NOTIFICATION_ID)
                     }
                 } catch (_: Exception) {}
             }
         }
     }
 
-    @JvmStatic
-    fun isImNotificationTag(tag: String): Boolean =
-        tag == "friend_request" || tag == "im_default" || tag.startsWith("chat_")
-
-    /** 前台非当前会话新消息提示音/短震动（100ms 震动与系统提示音）。 */
-    fun playForegroundCue(context: Context, sound: Boolean, vibration: Boolean) {
+    /** A short foreground cue: the default notification sound and/or a 100 ms vibration. */
+    fun playCue(context: Context, sound: Boolean, vibration: Boolean) {
         val appContext = context.applicationContext
         if (sound) {
             try {
@@ -260,43 +230,67 @@ object MessageNotifier {
     }
 
     /**
-     * 宿主 Activity 的 onCreate（[HostPlugins.attach]）与 onNewIntent（[HostPlugins.onNewIntent]）时取出通知点击载荷：记下等 JS 用 takeLaunchPayload 取走，
-     * 页面已经在跑时再发 imNotificationResponse 事件让 JS 现在就来取（冷启动时 JS 起来后自己取）。
+     * Reads a notification tap from the Intent of the host Activity's onCreate ([HostPlugins.attach]) or onNewIntent
+     * ([HostPlugins.onNewIntent]). The payload is kept until JS calls takeLaunchPayload; when the page is already
+     * running, the notifyOpen event tells JS to take it now (on a cold start JS takes it once it is up).
      */
     fun handleIntent(activity: Activity, intent: Intent?, isColdStart: Boolean) {
-        val tap = intent?.getStringExtra(EXTRA_NOTIFICATION_TAP)?.takeIf { it.isNotEmpty() } ?: return
+        if (intent == null) return
+        val tap = intent.getStringExtra(EXTRA_NOTIFICATION_TAP)
         val groupKey = intent.getStringExtra(EXTRA_GROUP_KEY)
+        if (tap == null && groupKey == null) return
 
-        // 立即剥离标记，避免屏幕旋转或重建时重复触发同一点击。
+        // Strip the markers at once so a rotation or recreation does not deliver the same tap again.
         intent.removeExtra(EXTRA_NOTIFICATION_TAP)
         intent.removeExtra(EXTRA_GROUP_KEY)
 
-        if (!groupKey.isNullOrEmpty()) {
-            val manager = activity.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            synchronized(lock) {
-                activeLines.remove(groupKey)
-                try { manager?.cancel(groupKey, NOTIFICATION_BASE_ID) } catch (_: Exception) {}
-            }
-        }
+        if (!groupKey.isNullOrEmpty()) clear(activity, groupKey)
+        if (tap.isNullOrEmpty()) return
 
         launchPayload = tap
-        if (!isColdStart && HostPlugins.hasBusinessView()) {
+        if (!isColdStart && HostPlugins.hasLynxView()) {
             HostPlugins.emit("notifyOpen", JavaOnlyMap().apply { putString("payload", tap) })
         }
     }
 
-    /** 最近一次点开的通知载荷，取一次就清掉；没有时回空串。 */
+    /** The latest tapped notification's payload, cleared once taken; '' when there is none. */
     fun takeLaunchPayload(): String {
         val value = launchPayload
         launchPayload = null
         return value ?: ""
     }
 
-    private fun syncDismissedTagLocked(manager: NotificationManager, groupKey: String) {
+    private fun priorityOf(importance: Int): Int = when {
+        importance >= NotificationManagerCompat.IMPORTANCE_HIGH -> NotificationCompat.PRIORITY_HIGH
+        importance <= NotificationManagerCompat.IMPORTANCE_MIN -> NotificationCompat.PRIORITY_MIN
+        importance <= NotificationManagerCompat.IMPORTANCE_LOW -> NotificationCompat.PRIORITY_LOW
+        else -> NotificationCompat.PRIORITY_DEFAULT
+    }
+
+    /** A partial wake lock that releases itself after [timeoutMs] (500 to 5000 ms). */
+    private fun acquireWake(context: Context, timeoutMs: Long) {
+        try {
+            val wl = synchronized(lock) {
+                wakeLock ?: run {
+                    val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                    pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lynativekit:notify").apply {
+                        setReferenceCounted(false)
+                        wakeLock = this
+                    }
+                }
+            }
+            wl.acquire(timeoutMs.coerceIn(500L, 5_000L))
+        } catch (_: Exception) {
+            // Missing WAKE_LOCK permission or a restricted system: post without it.
+        }
+    }
+
+    /** Forgets the folded lines of [groupKey] when the user has dismissed its notification. */
+    private fun syncDismissedLocked(manager: NotificationManager, groupKey: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         if (!activeLines.containsKey(groupKey)) return
         try {
-            val stillVisible = manager.activeNotifications.any { it.id == NOTIFICATION_BASE_ID && it.tag == groupKey }
+            val stillVisible = manager.activeNotifications.any { it.id == NOTIFICATION_ID && it.tag == groupKey }
             if (!stillVisible) {
                 activeLines.remove(groupKey)
             }

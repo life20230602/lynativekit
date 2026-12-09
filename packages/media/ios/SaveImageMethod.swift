@@ -8,7 +8,7 @@ import SparklingMethod
 
 @objc(LNKSaveImageMethodParamModel)
 public class SaveImageMethodParamModel: SPKMethodModel {
-    /// data URL 或纯 base64 文本。字段名刻意不用 dataURL，避开官方模型。
+    /// A data URL or plain Base64 text. Named `payload`, not `dataURL`, so it does not clash with the stock model.
     @objc public var payload: String?
 
     @objc public override class func requiredKeyPaths() -> Set<String>? {

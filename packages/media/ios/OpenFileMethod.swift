@@ -41,7 +41,7 @@ public class OpenFileMethod: PipeMethod {
     @objc public override var resultModelClass: AnyClass { OpenFileMethodResultModel.self }
 
     private static let maxBytes: UInt64 = 512 * 1024 * 1024
-    /// 弹出期间要有强引用，否则菜单还没选就被释放。
+    /// Held strongly while the menu is up; otherwise it is released before the user picks anything.
     private static var presenting: (controller: UIDocumentInteractionController, delegate: OpenDelegate)?
 
     @objc public override func call(withParamModel paramModel: Any, completionHandler: CompletionHandlerProtocol) {
@@ -61,7 +61,7 @@ public class OpenFileMethod: PipeMethod {
                 let delegate = OpenDelegate()
                 controller.delegate = delegate
                 Self.presenting = (controller, delegate)
-                // 前一个菜单迟到的 dismiss 不能清掉这一次的 controller：只清自己（复查修复）。
+                // A late dismiss of an earlier menu must not clear this controller: each one clears only itself.
                 delegate.onDismiss = { [weak controller] in
                     if let controller = controller, Self.presenting?.controller === controller { Self.presenting = nil }
                 }
@@ -79,7 +79,7 @@ public class OpenFileMethod: PipeMethod {
         }
     }
 
-    /// 沙盒 Documents、Library/Caches、tmp 下已有的普通文件（解析符号链接后判断）。
+    /// An existing regular file under the sandbox Documents, Library/Caches or tmp (judged after resolving symlinks).
     private static func sandboxFile(_ raw: String?) -> URL? {
         guard var path = raw, !path.isEmpty, path.count <= 4096, !path.contains("\0") else { return nil }
         if path.hasPrefix("file://") { path = String(path.dropFirst(7)) }
@@ -98,7 +98,8 @@ public class OpenFileMethod: PipeMethod {
 
     private static let openName = "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
 
-    /// 原文件名按 openName 规则安全化：其余字符换成 "_"，保留存储副本的后缀；什么都不剩时用存储副本的名字。
+    /// The display name made safe with the openName rule: other characters become "_", the stored copy's extension is
+    /// kept; a name with nothing left falls back to the stored one.
     static func safeOpenName(_ displayName: String?, stored: String) -> String {
         let storedExt = (stored as NSString).pathExtension
         let ext = !storedExt.isEmpty && storedExt.count <= 12 ? "." + storedExt : ""
@@ -113,7 +114,7 @@ public class OpenFileMethod: PipeMethod {
         return hasAlnum && candidate.range(of: openName, options: .regularExpression) != nil ? candidate : stored
     }
 
-    /// Base64 副本解码、其余文件拷贝到 tmp/open/<随机目录>/<安全化后的原文件名>；之前的副本先删掉。
+    /// Base64 copies are decoded and other files copied to tmp/open/<random>/<safe name>; earlier copies are deleted first.
     private static func prepare(_ source: URL, displayName: String?) throws -> URL {
         let manager = FileManager.default
         let encoded = source.pathExtension == "b64"
@@ -122,7 +123,7 @@ public class OpenFileMethod: PipeMethod {
         let root = manager.temporaryDirectory.appendingPathComponent("open", isDirectory: true)
         let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         guard !source.path.hasPrefix(rootPath) else { throw CocoaError(.fileReadInvalidFileName) }
-        // 只留这一份明文副本：之前交出去的（含上一个账号的）全部删掉。
+        // Keep only this one decoded copy: every copy handed out before is deleted.
         try? manager.removeItem(at: root)
         let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)

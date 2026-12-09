@@ -30,7 +30,7 @@ Call `ExitPlugin.install()` in `Application.onCreate`, after Lynx is initialized
 | `ExitPlugin.interceptBack` | `true` | Set to `false` before the Activity is attached if the host handles the back key itself. |
 | `ExitPlugin.backTimeoutMs` | `2500` | Time JS has to answer a back request. |
 | `ExitPlugin.onUnhandledBack` | Move task to background | Runs when JS does not handle the back key or does not answer in time. |
-| `ExitPlugin.reloader` | `activity.recreate()` | Used by `reloadPage()`. Return `false` when the page cannot be rebuilt. The host must load the business bundle again in `onCreate`. |
+| `ExitPlugin.reloader` | `activity.recreate()` | Used by `reloadPage()`. Return `false` when the page cannot be rebuilt. The host must load the app's Lynx bundle again in `onCreate`. |
 
 ### iOS
 
@@ -67,7 +67,7 @@ await Exit.play('https://example.com/clip.mp4', 'video');
 | `exit()` | `boolean` | Leaves the app. |
 | `backResult(token, handled)` | `boolean` | Android: answers the back request `token`. |
 | `reloadPage()` | `Promise<'ok' \| 'fail'>` | Rebuilds the page. The process and stored data are kept. `'ok'` is sent before the rebuild starts. |
-| `play(url, kind)` | `Promise<'ok' \| 'fail'>` | Plays an HTTPS URL with the system player. `kind` is `'voice'` or `'video'`. |
+| `play(url, kind)` | `Promise<'ok' \| 'fail'>` | `kind` `'audio'` plays an HTTPS audio file in the app (Android `MediaPlayer`, iOS `AVPlayer`). `'video'` plays an HTTPS video in the system player. |
 | `onBack(listener)` | `Unsubscribe` | Android: receives the token of each back request. Answer it with `backResult`. |
 | `handleBack(handler)` | `Unsubscribe` | Android: calls `handler` for each back request and answers for you. A handler that throws counts as handled. |
 

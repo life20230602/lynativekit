@@ -3,23 +3,23 @@ import Lynx
 import UIKit
 
 /// The one place plugins reach the host through. The host sets ``names`` (optional) before registering modules and
-/// methods, and calls ``attach(_:)`` with the business LynxView once it exists (before it loads, if possible, so early
+/// methods, and calls ``attach(_:)`` with the app's LynxView once it exists (before it loads, if possible, so early
 /// events are not lost). Plugins never reference a concrete view controller.
 @objc(LNKHostPlugins)
 public final class HostPlugins: NSObject {
   /// Module, event and method names. Defaults to the neutral table.
   @objc public static var names = HostNames()
 
-  /// The business LynxView that receives global events.
+  /// The app's LynxView that receives global events.
   @objc public private(set) static weak var lynxView: LynxView?
 
-  /// Directory inside the app bundle that holds the business bundle files (Xcode folder reference).
+  /// Directory inside the app bundle that holds the app's Lynx bundle files (Xcode folder reference).
   @objc public static var bundleResourceRoot = "LynxResources"
 
   private static var readers: [(String) -> Data?] = []
   private static let lock = NSLock()
 
-  /// Call with the business LynxView (and again whenever it is replaced).
+  /// Call with the app's LynxView (and again whenever it is replaced).
   @objc public static func attach(_ view: LynxView) {
     lynxView = view
   }
@@ -44,7 +44,7 @@ public final class HostPlugins: NSObject {
     return controller
   }
 
-  /// Adds a reader for business bundle files (the resPack plugin registers the sealed hot-update version).
+  /// Adds a reader for app bundle files (the resPack plugin registers the sealed hot-update version).
   public static func addBundleFileReader(_ reader: @escaping (String) -> Data?) {
     lock.lock(); defer { lock.unlock() }
     readers.insert(reader, at: 0)

@@ -6,20 +6,27 @@ import Network
 import UIKit
 import UserNotifications
 
-/// 消息通知中心代理、网络切换感知与后台延续：
-/// 1. 点通知时把载荷记下，等 JS 用 `takeLaunchPayload` 取走；页面在跑时再发 notifyOpen 事件（默认 `hostNotifyOpen`）让 JS 现在来取。
-///    本地消息通知的载荷是 JS 在 `showMessage` 时交的 `tap`（`{"im":{...}}`），原样交回；
-///    远程 APNs 通知按同样形状拼成 `{"im":{notificationId,actionIdentifier,data}}`。
-/// 2. 只在 JS 打开 `keepAlive` 时用 `NWPathMonitor` 报网络断开、恢复和切换（netChanged 事件，默认 `hostNetChanged`），
-///    退入后台时用公开 API `UIApplication.beginBackgroundTask` 申请系统给的后台延续时间，到期或回前台释放。
-///    不使用私有 API、静音音频或后台模式。
+/// Notification center delegate, network watch and background continuity:
+/// 1. A tapped notification's payload is kept until JS calls `takeLaunchPayload`; while the page runs, the notifyOpen
+///    event (default `hostNotifyOpen`) tells JS to take it now. A local notification's payload is the `tap` string JS
+///    passed to `show`, unchanged. A tapped remote notification becomes
+///    `{"notification":{"id":…,"action":"default","data":{…}}}`, where `data` holds its userInfo fields except `aps`.
+/// 2. Only while JS has `keepAlive` on: reports network loss, recovery and switches with `NWPathMonitor` (netChanged
+///    event, default `hostNetChanged`), and asks for background execution time with
+///    `UIApplication.beginBackgroundTask` when the app enters the background, ended on expiry or return.
+///    No private API, silent audio or background modes.
 @objc(LNKNotifyCenter)
 public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   @objc public static let shared = NotifyCenter()
 
-  /// 本地消息通知 userInfo 里放 JS 载荷的键。
+  /// userInfo key that holds the JS payload of a local notification.
   static let tapKey = "hostTap"
-  static let kindKey = "hostKind"
+
+  /// How a local notification is presented while the app is in the foreground. Default: not shown.
+  public var foregroundPresentation: UNNotificationPresentationOptions = []
+
+  /// How a remote notification is presented while the app is in the foreground. Default: badge only.
+  public var remoteForegroundPresentation: UNNotificationPresentationOptions = [.badge]
 
   private let lock = NSLock()
   private var started = false
@@ -31,7 +38,8 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   private var lastInterfaceSignature = ""
   private var wasSatisfied: Bool?
 
-  /// AppDelegate 在 didFinishLaunching 返回前调用，冷启动时点开的通知也能交到这里。
+  /// Call from `application(_:didFinishLaunchingWithOptions:)` before it returns, so a tap that launched the app is
+  /// delivered here too.
   @objc public func startIfNeeded() {
     lock.lock()
     if started {
@@ -87,7 +95,7 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
     wasSatisfied = online
     if online { lastInterfaceSignature = signature }
     let switched = online && prevOnline == true && !prevSig.isEmpty && prevSig != signature
-    // 第一次回报只记下状态。
+    // The first report only records the state.
     guard prevOnline != nil, prevOnline != online || switched else { return }
     DispatchQueue.main.async {
       HostPlugins.emit("netChanged", payload: ["online": online, "switched": switched])
@@ -145,11 +153,9 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     if notification.request.trigger is UNPushNotificationTrigger {
-      // 前台收到远程推送仅更新角标，前台提示由页面自己的实时通道决定。
-      completionHandler([.badge])
+      completionHandler(remoteForegroundPresentation)
     } else {
-      // 前台不弹本地通知横幅（实时通道自己用 playCue 提示），后台由系统正常展示。
-      completionHandler([])
+      completionHandler(foregroundPresentation)
     }
   }
 
@@ -160,9 +166,6 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
   ) {
     defer { completionHandler() }
     guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-    let info = response.notification.request.content.userInfo
-    if let action = info["action"] as? String, action == "mark_read" { return }
-
     let threadId = response.notification.request.content.threadIdentifier
     if !threadId.isEmpty {
       center.getDeliveredNotifications { delivered in
@@ -179,36 +182,30 @@ public final class NotifyCenter: NSObject, UNUserNotificationCenterDelegate {
     lock.lock()
     launchPayload = tap
     lock.unlock()
-    // JS 用 takeLaunchPayload 取载荷；事件只提醒正在监听的 JS 现在来取。
+    // JS reads the payload with takeLaunchPayload; the event only tells a listening page to take it now.
     DispatchQueue.main.async {
       HostPlugins.emit("notifyOpen", payload: ["payload": tap])
     }
   }
 
-  /// 本地消息通知直接用 JS 交的载荷；远程通知拼成同样的 `{"im":{notificationId,actionIdentifier,data}}`。
+  /// A local notification's payload is what JS passed; a remote one becomes `{"notification":{id,action,data}}`.
   private static func tapPayload(_ request: UNNotificationRequest) -> String? {
     let info = request.content.userInfo
     if let tap = info[tapKey] as? String, !tap.isEmpty { return tap }
     guard request.trigger is UNPushNotificationTrigger else { return nil }
     var data: [String: String] = [:]
-    var notificationId = request.identifier
     for (k, v) in info {
       guard let key = k as? String, key != "aps", !(v is NSNull) else { continue }
-      if key == "notification_id" || key == "notificationId" {
-        let candidate = "\(v)"
-        if !candidate.isEmpty { notificationId = candidate }
-        continue
-      }
-      if key == "group_key" { continue }
       data[key] = "\(v)"
     }
-    let envelope: [String: Any] = ["im": ["notificationId": notificationId, "actionIdentifier": "default", "data": data]]
+    let envelope: [String: Any] = ["notification": ["id": request.identifier, "action": "default", "data": data]]
     guard let raw = try? JSONSerialization.data(withJSONObject: envelope) else { return nil }
     return String(data: raw, encoding: .utf8)
   }
 }
 
-/// 消息通知栏、前台提示与后台支持模块（默认模块名 `HostNotify`），方法、参数和回调同 Android。
+/// Local notifications, foreground cue and keep-alive (default module name `HostNotify`). Methods, parameters and
+/// callbacks match Android.
 @objc(LNKNotifyModule)
 public class NotifyModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("notify") }
@@ -219,10 +216,9 @@ public class NotifyModule: NSObject, LynxModule {
       "requestPermission": NSStringFromSelector(#selector(requestPermission(_:))),
       "openSettings": NSStringFromSelector(#selector(openSettings)),
       "takeLaunchPayload": NSStringFromSelector(#selector(takeLaunchPayload(_:))),
-      "showMessage": NSStringFromSelector(#selector(showMessage(_:callback:))),
-      "clearMessageChannel": NSStringFromSelector(#selector(clearMessageChannel(_:channelType:))),
-      "clearFriendRequests": NSStringFromSelector(#selector(clearFriendRequests)),
-      "clearAllMessages": NSStringFromSelector(#selector(clearAllMessages)),
+      "show": NSStringFromSelector(#selector(show(_:callback:))),
+      "clear": NSStringFromSelector(#selector(clear(_:))),
+      "clearAll": NSStringFromSelector(#selector(clearAll)),
       "playCue": NSStringFromSelector(#selector(playCue(_:vibration:))),
       "keepAlive": NSStringFromSelector(#selector(keepAlive(_:))),
     ]
@@ -239,14 +235,14 @@ public class NotifyModule: NSObject, LynxModule {
     }
   }
 
-  /// "granted"、"denied" 或 "undetermined"。
+  /// "granted", "denied" or "undetermined".
   @objc func permissionState(_ callback: LynxCallbackBlock?) {
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       callback?(NotifyModule.describe(settings.authorizationStatus))
     }
   }
 
-  /// 还没决定时弹系统授权框；回之后的状态。
+  /// Shows the system prompt when undecided; answers the state afterwards.
   @objc func requestPermission(_ callback: LynxCallbackBlock?) {
     let center = UNUserNotificationCenter.current()
     center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
@@ -261,78 +257,67 @@ public class NotifyModule: NSObject, LynxModule {
     }
   }
 
-  /// 最近一次点开、还没取走的通知载荷，取一次就清掉（没有时回空串）。
+  /// The latest tapped notification's payload not yet taken ('' when none); taking it clears it.
   @objc func takeLaunchPayload(_ callback: LynxCallbackBlock?) {
     callback?(NotifyCenter.shared.takeLaunchPayload())
   }
 
-  /// payload：notificationId、groupKey、title、body、sound、vibration、tap、data。回 "ok"、"denied" 或 "fail"。
-  @objc func showMessage(_ payload: [String: Any]?, callback: LynxCallbackBlock?) {
+  /// payload: groupKey (required), title, body, silent, tap, id. Answers "ok", "denied" or "fail".
+  /// `groupKey` becomes the thread identifier; `id` (default: a new UUID) is the request identifier, so posting
+  /// again with the same `id` replaces that notification. `channel` is Android only and ignored here.
+  @objc func show(_ payload: [String: Any]?, callback: LynxCallbackBlock?) {
     guard let payload = payload,
-          let id = payload["notificationId"] as? String, !id.isEmpty,
-          let groupKey = payload["groupKey"] as? String, !groupKey.isEmpty,
-          let tap = payload["tap"] as? String, !tap.isEmpty else {
+          let groupKey = payload["groupKey"] as? String, !groupKey.isEmpty else {
       callback?("fail")
       return
     }
-    let sound = (payload["sound"] as? Bool) ?? false
-    let vibration = (payload["vibration"] as? Bool) ?? false
-    var info: [String: Any] = [NotifyCenter.tapKey: tap, NotifyCenter.kindKey: "im"]
-    if let channel = (payload["data"] as? [String: Any])?["channel_id"] as? String { info["channel_id"] = channel }
+    let id = (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+    let silent = (payload["silent"] as? Bool) ?? false
+    var info: [String: Any] = [:]
+    if let tap = payload["tap"] as? String, !tap.isEmpty { info[NotifyCenter.tapKey] = tap }
     let content = UNMutableNotificationContent()
     content.title = (payload["title"] as? String) ?? ""
     content.body = (payload["body"] as? String) ?? ""
     content.threadIdentifier = groupKey
-    content.sound = sound ? .default : nil
+    content.sound = silent ? nil : .default
     content.userInfo = info
     let center = UNUserNotificationCenter.current()
     center.getNotificationSettings { settings in
       guard NotifyModule.describe(settings.authorizationStatus) == "granted" else { callback?("denied"); return }
       center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
-        if error == nil && vibration && !sound { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
         callback?(error == nil ? "ok" : "fail")
       }
     }
   }
 
-  private func removeDelivered(where match: @escaping (UNNotificationContent) -> Bool) {
+  /// Removes the delivered and pending notifications whose thread identifier is `groupKey`.
+  @objc func clear(_ groupKey: String?) {
+    guard let groupKey = groupKey, !groupKey.isEmpty else { return }
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
-      let ids = delivered.filter { match($0.request.content) }.map { $0.request.identifier }
+      let ids = delivered.filter { $0.request.content.threadIdentifier == groupKey }.map { $0.request.identifier }
       if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
-  }
-
-  /// channelType 1 或 2；其他值两种都清。
-  @objc func clearMessageChannel(_ channelId: String?, channelType: NSNumber?) {
-    guard let channelId = channelId, !channelId.isEmpty else { return }
-    let kind = channelType?.intValue ?? 0
-    let threads: Set<String> = (kind == 1 || kind == 2)
-      ? ["chat_\(kind)_\(channelId)", channelId]
-      : ["chat_1_\(channelId)", "chat_2_\(channelId)", channelId]
-    removeDelivered { content in
-      threads.contains(content.threadIdentifier) || content.userInfo["channel_id"] as? String == channelId
+    center.getPendingNotificationRequests { pending in
+      let ids = pending.filter { $0.content.threadIdentifier == groupKey }.map { $0.identifier }
+      if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
     }
   }
 
-  @objc func clearFriendRequests() {
-    removeDelivered { $0.threadIdentifier == "friend_request" }
-  }
-
-  /// 退出登录、换账号时清掉全部消息通知（含远程推送留下的）。
-  @objc func clearAllMessages() {
+  /// Removes every delivered and pending notification of the app, remote ones included.
+  @objc func clearAll() {
     let center = UNUserNotificationCenter.current()
     center.removeAllPendingNotificationRequests()
     center.removeAllDeliveredNotifications()
   }
 
-  /// 前台收到别的会话新消息时的提示音／短震。
+  /// A short foreground cue: system sound 1007 and/or a vibration.
   @objc func playCue(_ sound: NSNumber?, vibration: NSNumber?) {
     if sound?.boolValue == true { AudioServicesPlaySystemSound(1007) }
     if vibration?.boolValue == true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
   }
 
-  /// true 时打开网络监听和后台延续，false 时停。
+  /// true starts the network watch and background continuity; false stops them.
   @objc func keepAlive(_ on: NSNumber?) {
     NotifyCenter.shared.setKeepAlive(on?.boolValue == true)
   }

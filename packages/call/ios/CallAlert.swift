@@ -2,7 +2,8 @@ import AudioToolbox
 import AVFoundation
 import Foundation
 
-/// iOS 通话未接通阶段的来电响铃/持续震动与去电回铃音控制器（与 Android CallAlert 对齐）。
+/// Alert tones before a call connects: incoming ringtone with repeating vibration, outgoing ringback (same modes as
+/// Android CallAlert).
 enum CallAlert {
   private static var currentMode = "off"
   private static var player: AVAudioPlayer?

@@ -5,13 +5,14 @@ import LynativeKitCore
 /// Hooks and settings for the call plugin.
 @objc(LNKCallPlugin)
 public final class CallPlugin: NSObject {
-  /// Path of the web SDK inside the business bundle (read with ``HostPlugins/readBundleFile(_:)``).
+  /// Path of the web SDK inside the app's Lynx bundle (read with ``HostPlugins/readBundleFile(_:)``).
   @objc public static var sdkPath = "static/rtc/agora-rtc-sdk-ng.min.js"
 }
 
-/// 通话模块（默认模块名 `HostCall`），与 Android 同一契约：方法、结果和 rtc 事件（默认 `hostRtc`）相同，
-/// 每个方法回 {ok:true} 或 {ok:false, code, message}；initialize 另回 engineId，之后每条事件都带它。
-/// 媒体由 ``RtcWebHost`` 在 WKWebView 里跑声网 Web SDK，App ID 由 JS 传入。
+/// Call module (default module name `HostCall`), same contract as Android: methods, results and the rtc event
+/// (default `hostRtc`). Every method answers {ok:true} or {ok:false, code, message}; initialize also answers an
+/// engineId that every later event carries. Media runs in the Agora web SDK inside a WKWebView (``RtcWebHost``);
+/// the App ID comes from JS.
 @objc(LNKCallModule)
 public class CallModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("call") }
@@ -41,12 +42,12 @@ public class CallModule: NSObject, LynxModule {
     }
   }
 
-  /// Old configureVideo: 640x480 15fps with a local preview; voice drops the camera track.
+  /// configureVideo: video uses 640x480 at 15 fps with a local preview; voice drops the camera track.
   @objc func configureVideo(_ video: Bool, callback: LynxCallbackBlock?) {
     RtcWebHost.configureVideo(video, done: Self.reply(callback))
   }
 
-  /// params: token, channel (server session_id), uid (uint32) for voice or account for video.
+  /// params: token, channel, and either uid (uint32) or account (string user account).
   @objc func join(_ params: [String: Any]?, callback: LynxCallbackBlock?) {
     let token = params?["token"] as? String ?? ""
     guard let channel = params?["channel"] as? String, !channel.isEmpty else { return Self.fail(callback, -2, "channel") }

@@ -14,10 +14,9 @@
 /** Neutral defaults for every code. Identical to `host-names.example.json` and the native `HostNames` defaults. */
 export const DEFAULT_HOST_NAMES = {
   'module.notify': 'HostNotify',
-  'notify.showMessage': 'showMessage',
-  'notify.clearMessageChannel': 'clearMessageChannel',
-  'notify.clearFriendRequests': 'clearFriendRequests',
-  'notify.clearAllMessages': 'clearAllMessages',
+  'notify.show': 'show',
+  'notify.clear': 'clear',
+  'notify.clearAll': 'clearAll',
   'notify.playCue': 'playCue',
   'notify.keepAlive': 'keepAlive',
   'notify.permissionState': 'permissionState',
@@ -95,9 +94,6 @@ export const DEFAULT_HOST_NAMES = {
   'method.openFile': 'host.openFile',
   'method.decodeVoice': 'host.decodeVoice',
 
-  'global.shared': '__hostShared',
-  'global.resBase': '__hostResBase',
-  'global.resLoaded': '__hostResLoaded',
 
   'node.imeCloser': 'host-ime-closer',
 } as const;
@@ -108,7 +104,7 @@ export type HostNameCode = keyof typeof DEFAULT_HOST_NAMES;
 /** Plugin keys that own a native module (`notify`, `call`, `media`, …). */
 export type HostPluginKey = HostNameCode extends infer C ? (C extends `module.${infer M}` ? M : never) : never;
 
-/** Method keys of plugin `P` (`showMessage` for `notify`, …). */
+/** Method keys of plugin `P` (`show` for `notify`, …). */
 export type HostMethodKey<P extends HostPluginKey> = HostNameCode extends infer C ? (C extends `${P}.${infer K}` ? K : never) : never;
 
 /** Global event keys (`back`, `notifyOpen`, …). */

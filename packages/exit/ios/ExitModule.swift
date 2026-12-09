@@ -8,7 +8,7 @@ import UIKit
 /// Hooks the host fills in for ``ExitModule``.
 @objc(LNKExitPlugin)
 public final class ExitPlugin: NSObject {
-  /// `reloadPage`: rebuild the business page (process and stored login stay). Return false when it cannot.
+  /// `reloadPage`: rebuild the Lynx page (the process and its stored data stay). Return false when it cannot.
   /// Nil (default) answers "fail", so JS keeps "takes effect next launch".
   public static var reloader: (() -> Bool)?
 
@@ -17,7 +17,7 @@ public final class ExitPlugin: NSObject {
   public static var exitHandler: (() -> Void)?
 }
 
-/// 退出与兜底播放模块（默认模块名 `HostExit`）：exit、reloadPage、play。iOS 没有返回键，没有 backResult。
+/// Exit and fallback playback module (default module name `HostExit`): exit, reloadPage, play. iOS has no back key, so no backResult.
 @objc(LNKExitModule)
 public class ExitModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("exit") }

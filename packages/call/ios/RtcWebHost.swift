@@ -25,7 +25,8 @@ enum RtcWebHost {
   static let originHost = "rtc-host.invalid"
   private static let baseURL = URL(string: "https://rtc-host.invalid/")!
   private static let bridgeName = "hostRtcBridge"
-  /// 控制页超过这个时间还没报就绪（WebContent 进程起不来等），挂着的调用按失败返回，不让通话页一直等。
+  /// When the control page has not reported ready within this time (for example the WebContent process failed to
+  /// start), pending calls fail instead of waiting forever.
   private static let readyTimeout: TimeInterval = 10
 
   private struct Pending {
@@ -180,7 +181,8 @@ enum RtcWebHost {
     controller.add(gate.messages, name: bridgeName)
     controller.addUserScript(WKUserScript(source: bridgeShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if let sdk = loadSdk() {
-      // 控制页本身不引外部脚本：SDK 在页面脚本之前注入；没有 SDK 时页面里的兜底会对每个调用回 AgoraRTC_missing。
+      // The control page loads no external script: the SDK is injected before the page script. Without the SDK the
+      // page's fallback answers every call with AgoraRTC_missing.
       controller.addUserScript(WKUserScript(source: sdk, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
@@ -231,7 +233,7 @@ enum RtcWebHost {
       session.callbacks[reqId] = done
       let script = "window.__hostRtc ? window.__hostRtc.invoke(\(reqId), \(methodJson), \(argsJson)) : false;"
       session.webView.evaluateJavaScript(script) { result, _ in
-        // 控制页脚本没跑起来（__hostRtc 不存在）时立即回错，不让回调悬挂。
+        // The control page script is not running (no __hostRtc): fail now instead of leaving the callback hanging.
         if (result as? Bool) != true {
           session.callbacks.removeValue(forKey: reqId)?(false, -4, "sdk_not_loaded")
         }
@@ -275,7 +277,8 @@ enum RtcWebHost {
     let destroy: () -> Void = {
       if cleaned { return }
       cleaned = true
-      // 采集先停（iOS 15 起有这两个方法），再拆桥接和页面；最后的强引用随本闭包释放，WKWebView 随之销毁。
+      // Stop capture first (these two methods exist since iOS 15), then tear down the bridge and the page; the last
+      // strong reference goes with this closure and the WKWebView with it.
       webView.setMicrophoneCaptureState(.none, completionHandler: nil)
       webView.setCameraCaptureState(.none, completionHandler: nil)
       webView.configuration.userContentController.removeScriptMessageHandler(forName: bridgeName)
@@ -287,7 +290,7 @@ enum RtcWebHost {
       webView.removeFromSuperview()
       withExtendedLifetime(session) {}
       removeParkingIfIdle()
-      // 新通话已经入会时音频会话归它，不动。
+      // A newer call that has already joined owns the audio session: leave it alone.
       if current?.callJoined != true { restoreAudio() }
     }
     if session.pageReady {
@@ -335,7 +338,8 @@ enum RtcWebHost {
     }
   }
 
-  /// WebContent 进程被系统回收：挂着的调用回错；已入会时按连接失败（state 5）通知 JS，由通话业务挂断并 leave。
+  /// The system killed the WebContent process: pending calls fail; a joined call is reported as a connection failure
+  /// (state 5) so JS can hang up and call leave.
   fileprivate static func contentProcessGone(sessionId: Int) {
     guard let session = current, session.id == sessionId, !session.disposed else { return }
     NSLog("[RtcWebHost] web content process terminated")
@@ -373,7 +377,8 @@ enum RtcWebHost {
 
     let webView = session.webView
     if let target {
-      // insertSubview 直接换父视图（不先 removeFromSuperview），同一窗口内搬动时 WKWebView 不经历离开窗口。
+      // insertSubview moves the view without removeFromSuperview, so the WKWebView never leaves the window while moving
+      // within it.
       if webView.superview !== target { target.insertSubview(webView, at: 0) }
       webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       if webView.frame != target.bounds { webView.frame = target.bounds }
@@ -443,7 +448,8 @@ enum RtcWebHost {
       NSLog("[RtcWebHost] audio session: %@", error.localizedDescription)
     }
     if routeObserver == nil {
-      // WebKit 开始采集时可能重设类别，类别一变系统就丢掉输出覆盖；按当前听筒／扬声器重新套上。
+      // WebKit may reset the category when capture starts, and a category change drops the output override: apply the
+      // current earpiece / speaker choice again.
       routeObserver = NotificationCenter.default.addObserver(
         forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
       ) { note in
@@ -490,8 +496,9 @@ enum RtcWebHost {
 
   // MARK: - WebKit delegates
 
-  /// WKWebView 只弱引用 uiDelegate／navigationDelegate，由 Session 强引用本对象；脚本消息处理器由 WKUserContentController
-  /// 强引用，所以单独放进不回指 Session 的 MessageSink，避免循环引用。
+  /// WKWebView holds uiDelegate / navigationDelegate weakly, so Session holds this object strongly. The script message
+  /// handler is held strongly by WKUserContentController, so it lives in a separate MessageSink that does not point back
+  /// to Session, avoiding a retain cycle.
   private final class WebGate: NSObject, WKUIDelegate, WKNavigationDelegate {
     let sessionId: Int
     let messages: MessageSink
@@ -502,7 +509,8 @@ enum RtcWebHost {
       super.init()
     }
 
-    /// 只给虚拟源主框架的 WebRTC 采集放行，而且系统授权必须已给（授权由 JS 在开通话前经 Audio／Camera 申请）。
+    /// Grants WebRTC capture only to the virtual origin's main frame, and only when the system permission is already
+    /// granted (JS requests microphone / camera permission before starting a call).
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
@@ -520,7 +528,7 @@ enum RtcWebHost {
       decisionHandler(allowed ? .grant : .deny)
     }
 
-    /// 控制页只在虚拟源下，不跳去任何别的地址。
+    /// The control page stays on the virtual origin and never navigates anywhere else.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
       let url = navigationAction.request.url
@@ -550,7 +558,8 @@ enum RtcWebHost {
 
   // MARK: - Page
 
-  /// Android 的 HostRtcBridge 是 addJavascriptInterface 注入的对象；iOS 在文档开始时用同名对象转发到 WKScriptMessageHandler。
+  /// On Android HostRtcBridge is injected with addJavascriptInterface; iOS defines an object of the same name at
+  /// document start that forwards to a WKScriptMessageHandler.
   private static let bridgeShim = #"""
 (function () {
   'use strict';
@@ -568,7 +577,8 @@ enum RtcWebHost {
 })();
 """#
 
-  /// 与 Android RtcWebHost.RTC_PAGE_HTML 相同，只去掉 `<script src="/agora-rtc-sdk-ng.min.js">`（iOS 用 WKUserScript 注入）。
+  /// Same as Android RtcWebHost.RTC_PAGE_HTML without `<script src="/agora-rtc-sdk-ng.min.js">` (iOS injects the SDK
+  /// as a WKUserScript).
   private static let pageHTML = #"""
 <!DOCTYPE html>
 <html>
@@ -960,7 +970,7 @@ enum RtcWebHost {
           applyLayout();
           sendEvent({ type: 'localVideoState', state: 1, reason: 0 });
         } catch (_) {
-          // 允许无摄像头模拟器降级继续建立通话，与原生 startPreview 行为对齐。
+          // Devices without a camera (simulators) still join, as the native startPreview did.
           sendEvent({ type: 'localVideoState', state: 3, reason: 4 });
         }
       } else {

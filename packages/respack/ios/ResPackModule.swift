@@ -21,11 +21,12 @@ public final class ResPackPlugin: NSObject {
   }
 }
 
-/// 热更新落盘模块（默认模块名 `HostResPack`），与 Android 同一契约：JS 先验签清单，再整版调用
-/// downloadPackDeflated（压缩单包）或 downloadPack（单包，原生拆包）或逐个文件调用 download，最后 seal、setActive、prune。
-/// 每个方法都在后台队列执行，reply 回 "ok" 或错误串（setActive 的目录没封存回 "not-sealed"）。
-/// 下载中经 resPackProgress 事件（默认 `hostResPackProgress`）报字节进度 {version, path, received, total}（单包 path 为空串），
-/// 每个请求至多每 100 毫秒一次、收满（含增量复用、不用下载的文件）再报一次；只投到主线程发送，不阻塞下载。
+/// Writes hot-update resource packs to disk (default module name `HostResPack`), same contract as Android: JS verifies
+/// the manifest first, then calls downloadPackDeflated (one compressed pack), downloadPack (one pack, split natively) or
+/// download per file, and finally seal, setActive and prune.
+/// Every method runs on a background queue; reply answers "ok" or an error string ("not-sealed" from setActive when the version is not sealed).
+/// While downloading, the resPackProgress event (default `hostResPackProgress`) reports byte progress {version, path, received, total}
+/// (path is '' for a whole pack), at most every 100 ms per request plus once when complete (including reused files); only posted to the main thread, never blocking the download.
 @objc(LNKResPackModule)
 public class ResPackModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("resPack") }
@@ -58,7 +59,7 @@ public class ResPackModule: NSObject, LynxModule {
     }
   }
 
-  /// entriesJson：[{"path","offset","size","sha256"}]，来自 JS 已验签的清单和 pack.json。
+  /// entriesJson: [{"path","offset","size","sha256"}], from the manifest and pack.json JS already verified.
   @objc func downloadPack(_ version: NSNumber?, url: String?, size: NSNumber?, sha256: String?, entriesJson: String?, callback: LynxCallbackBlock?) {
     guard let version = Self.integer(version), let url, let size = Self.integer(size), let sha256,
           let data = entriesJson?.data(using: .utf8),
@@ -81,8 +82,8 @@ public class ResPackModule: NSObject, LynxModule {
     }
   }
 
-  /// 压缩单包 pack.z（原始 deflate）：packedSize、packedSha256 来自 JS 已验签的 packz.json，size、sha256、entriesJson 同 downloadPack；
-  /// 进度按压缩包字节报（total 为 packedSize）。
+  /// Compressed pack pack.z (raw deflate): packedSize and packedSha256 come from the packz.json JS verified; size, sha256 and entriesJson as in downloadPack;
+  /// progress counts compressed bytes (total is packedSize).
   @objc func downloadPackDeflated(_ version: NSNumber?, url: String?, packedSize: NSNumber?, packedSha256: String?, size: NSNumber?,
                                   sha256: String?, entriesJson: String?, callback: LynxCallbackBlock?) {
     guard let version = Self.integer(version), let url, let packedSize = Self.integer(packedSize), let packedSha256,
@@ -151,7 +152,7 @@ public class ResPackModule: NSObject, LynxModule {
     }
   }
 
-  /// JS 数字到这里是 NSNumber（double）；只收整数。
+  /// JS numbers arrive as NSNumber (double); only integers are accepted.
   private static func integer(_ value: NSNumber?) -> Int? {
     guard let value else { return nil }
     let double = value.doubleValue

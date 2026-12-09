@@ -1,4 +1,4 @@
-// Ogg-wrapped Opus voice cannot be played by AVAudioPlayer directly.
+// Ogg-wrapped Opus audio cannot be played by AVAudioPlayer directly.
 // This only splits the Ogg pages into Opus packets, decodes them with the system AVAudioConverter (Opus since iOS 11)
 // into 16-bit PCM and writes a WAV. No third-party library, no network.
 

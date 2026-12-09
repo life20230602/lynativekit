@@ -1,9 +1,8 @@
 {
   "module.notify": "HostNotify",
-  "notify.showMessage": "showMessage",
-  "notify.clearMessageChannel": "clearMessageChannel",
-  "notify.clearFriendRequests": "clearFriendRequests",
-  "notify.clearAllMessages": "clearAllMessages",
+  "notify.show": "show",
+  "notify.clear": "clear",
+  "notify.clearAll": "clearAll",
   "notify.playCue": "playCue",
   "notify.keepAlive": "keepAlive",
   "notify.permissionState": "permissionState",
@@ -81,9 +80,6 @@
   "method.openFile": "host.openFile",
   "method.decodeVoice": "host.decodeVoice",
 
-  "global.shared": "__hostShared",
-  "global.resBase": "__hostResBase",
-  "global.resLoaded": "__hostResLoaded",
 
   "node.imeCloser": "host-ime-closer"
 }

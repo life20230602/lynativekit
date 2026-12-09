@@ -41,18 +41,18 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
   private var fontSize = 0f
   private var fontWeight = 0
   private var inputKind = "text"
-  // input-filter 原始字符串与编译结果；正则非法时 inputFilterRegex 为 null（安全忽略，不崩溃）。
+  // input-filter source and compiled form; inputFilterRegex is null for an invalid pattern (ignored, never crashes).
   private var inputFilterPattern: String? = null
   private var inputFilterRegex: Regex? = null
-  // maxlength：null 表示不限长。
+  // maxlength: null means no limit.
   private var maxLength: Int? = null
   private var confirmType: String? = null
   private var readOnly = false
   private var defaultValueApplied = false
-  // 宿主自身（value / default-value / setValue / 过滤重整）写入文本时绕过 readonly 拦截。
+  // Text the element writes itself (value / default-value / setValue / filter re-run) bypasses the readonly block.
   private var programmaticEdit = false
-  // input-filter 对 composing 文本同样生效：finishComposingText 只移除 span、不回调 TextWatcher，
-  // 若组字期间放行则组字确认后的非法字符将无从清理；项目内过滤规则均为数字/ASCII 白名单，直接删除匹配项最稳妥。
+  // input-filter also applies to composing text: finishComposingText only removes spans and does not call TextWatcher,
+  // so characters let through while composing could not be cleaned up afterwards; deleting matches right away is the safe choice.
   private val regexInputFilter = InputFilter { source, start, end, dest, dstart, dend ->
     val regex = inputFilterRegex ?: return@InputFilter null
     filterInsertion(regex, dest, dstart, dend, source.subSequence(start, end))
@@ -61,7 +61,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     if (readOnly && !programmaticEdit) dest.subSequence(dstart, dend) else null
   }
 
-  // 规避 LynxBaseUI 泛型字段 mView 直接访问时触发缺失传递父类型查找及卸载期空指针风险（§8.3.6）。
+  // Avoids reading LynxBaseUI's generic field mView directly (missing transitive supertype lookup, null during unmount).
   private val editText: EditText?
     get() = (mView as Any?) as? EditText
 
@@ -77,14 +77,14 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         defaultFocusHighlightEnabled = false
       }
-      // 注意：createView 在父类构造期执行，此时子类字段（含过滤器实例）尚未初始化，
-      // 因此 filters 只在 maxlength / input-filter / readonly 属性到达时由 applyFilters() 设置。
-      // 回车 / 软键盘动作键统一派发 confirm 并消费：交由 JS bindconfirm 决定提交或收起，
-      // 防止系统默认 IME_ACTION_NEXT / 单行回车把焦点移给页面外的隐藏哨兵输入框。
+      // Note: createView runs inside the superclass constructor, before this class's fields (filters included) exist,
+      // so filters are only set by applyFilters() once maxlength / input-filter / readonly arrive.
+      // Enter and IME action keys always dispatch confirm and are consumed: JS bindconfirm decides whether to submit or
+      // close the keyboard, so the default IME_ACTION_NEXT / single-line Enter never moves focus to a hidden input elsewhere.
       setOnEditorActionListener { view, _, event ->
         if (event != null) {
           val isEnter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-          // 硬件 / 模拟回车会按下、抬起各回调一次，只在按下时派发，避免重复 confirm。
+          // Hardware or synthetic Enter reports key down and key up; dispatch on key down only, so confirm fires once.
           if (!isEnter || event.action != KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
         }
         emitEvent("confirm", mapOf("value" to (view.text?.toString() ?: "")))
@@ -132,7 +132,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     }
   }
 
-  // 官方 Lynx 4.0 default-value：仅首次、且输入框当前为空时写入初始文本，不覆盖用户已输入或 value 已写入的内容。
+  // Lynx 4.0 default-value: written once, only while the input is empty; never overwrites typed text or a value already set.
   @LynxProp(name = "default-value")
   fun setDefaultValue(value: String?) {
     val view = editText ?: return
@@ -146,8 +146,8 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     }
   }
 
-  // 官方 Lynx input type：text / number / digit / tel / email / password。
-  // 与 input-filter 组合决定键盘：password + "[^0-9]" 使用数字密码键盘。
+  // Lynx input types: text / number / digit / tel / email / password.
+  // Combined with input-filter for the keyboard: password + "[^0-9]" gives the numeric password keyboard.
   @LynxProp(name = "type")
   fun setType(value: String?) {
     inputKind = normalizeInputKind(value)
@@ -161,7 +161,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     inputFilterPattern = next
     inputFilterRegex = compileInputFilter(next)
     applyFilters()
-    // input-filter 参与 password 键盘选择（数字密码），需联动刷新 inputType。
+    // input-filter takes part in choosing the password keyboard (numeric password), so refresh inputType.
     applyInputType()
   }
 
@@ -191,7 +191,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     if (view.hasFocus()) restartInput(view)
   }
 
-  // disabled 只改 isEnabled，绝不改 isFocusable：隐藏哨兵（focusable={false}）依赖 !view.isFocusable 识别。
+  // disabled only changes isEnabled, never isFocusable: the hidden keyboard closer (focusable={false}) is recognized by !view.isFocusable.
   @LynxProp(name = "disabled")
   fun setDisabled(value: Boolean) {
     val view = editText ?: return
@@ -199,7 +199,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     view.isEnabled = !value
   }
 
-  // readonly：保留可聚焦与选区，仅通过 InputFilter 拦截用户编辑；宿主写值不受影响。
+  // readonly: stays focusable and selectable; only user edits are blocked by an InputFilter, writes from the element still go through.
   @LynxProp(name = "readonly")
   fun setReadOnly(value: Boolean) {
     if (readOnly == value) return
@@ -208,8 +208,8 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
   }
 
   /**
-   * 按 inputType -> imeOptions -> transformationMethod -> filters -> 字体/颜色/光标 -> 选区 的顺序重建键盘类型。
-   * 修改 inputType 会重置 typeface（密码/可见密码类为等宽）与 transformationMethod，因此必须随后整体恢复样式。
+   * Rebuilds the keyboard in the order inputType -> imeOptions -> transformationMethod -> filters -> font/color/caret -> selection.
+   * Changing inputType resets the typeface (monospace for password types) and transformationMethod, so the style is restored afterwards.
    */
   private fun applyInputType() {
     val view = editText ?: return
@@ -237,7 +237,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     val start = selStart.coerceAtMost(len)
     val end = selEnd.coerceAtMost(len)
     view.setSelection(minOf(start, end), maxOf(start, end))
-    // 聚焦中切换类型（如密码明文/密文切换）时即时刷新软键盘布局，不收起键盘。
+    // Switching type while focused (for example showing / hiding a password) refreshes the keyboard without closing it.
     if (view.hasFocus()) restartInput(view)
   }
 
@@ -245,7 +245,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     val list = ArrayList<InputFilter>(3)
     if (readOnly) list.add(readOnlyInputFilter)
     if (inputFilterRegex != null) list.add(regexInputFilter)
-    // LengthFilter 放在正则之后，只统计保留下来的字符；其内部已避免截断在 UTF-16 代理对中间。
+    // LengthFilter goes after the regex so only kept characters count; it already avoids cutting a UTF-16 surrogate pair.
     maxLength?.let { list.add(InputFilter.LengthFilter(it)) }
     return list.toTypedArray()
   }
@@ -253,7 +253,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
   private fun applyFilters() {
     val view = editText ?: return
     view.filters = buildFilters()
-    // 已有文本（如先到的 value / default-value）按新规则重整一次；输入法组字期间不动文本，避免打断组字。
+    // Existing text (an earlier value / default-value) is re-run through the new rules; not while composing, so the IME is not interrupted.
     val editable = view.text ?: return
     if (hasComposingSpan(editable)) return
     val current = editable.toString()
@@ -279,7 +279,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     imm.restartInput(view)
   }
 
-  // 官方 Lynx setSelectionRange：读取 selectionStart / selectionEnd 并夹到 [0, 文本长度]。
+  // Lynx setSelectionRange: reads selectionStart / selectionEnd and clamps them to [0, text length].
   @LynxUIMethod
   fun setSelectionRange(params: ReadableMap, callback: Callback) {
     val view = editText ?: run {
@@ -343,14 +343,14 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       return
     }
     val imm = lynxContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    // 不可聚焦的隐藏哨兵节点（host-names node.imeCloser，默认 #host-ime-closer）用于路由切换时全局收起软键盘。
+    // A hidden, non-focusable input (host-names node.imeCloser, default #host-ime-closer) closes the keyboard window-wide, for example on navigation.
     if (!view.isFocusable) {
       imm?.hideSoftInputFromWindow(view.windowToken, 0)
       callback.invoke(LynxUIMethodConstants.SUCCESS)
       return
     }
-    // 普通输入框仅在自身持有焦点时才释放焦点，并在主线程核对焦点未转移给其它输入框后再收起软键盘，
-    // 防止隐藏页失焦或输入框切换瞬间误关当前激活输入框的软键盘。
+    // A normal input releases focus only while it holds it, and closes the keyboard on the main thread only after checking focus did not move to
+    // another input, so a hidden page losing focus or switching between inputs never closes the active input's keyboard.
     if (view.hasFocus()) {
       view.clearFocus()
       view.post {
@@ -485,7 +485,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
   }
 
   companion object {
-    /** 数字密码判定所用的 input-filter（6 位数字密码等仅数字密文场景）。 */
+    /** input-filter that marks a digits-only password (numeric password keyboard). */
     const val DIGITS_ONLY_FILTER = "[^0-9]"
 
     fun normalizeInputKind(raw: String?): String = when (raw?.trim()?.lowercase(java.util.Locale.ROOT)) {
@@ -497,7 +497,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       else -> "text"
     }
 
-    /** 官方 type 与 input-filter 组合映射到 Android InputType（纯函数，JVM 单测直接断言）。 */
+    /** Maps type and input-filter to an Android InputType (pure function, asserted directly in JVM tests). */
     fun inputTypeFor(type: String?, inputFilter: String?): Int = when (normalizeInputKind(type)) {
       "password" ->
         if (inputFilter == DIGITS_ONLY_FILTER) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -505,18 +505,18 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL
       "digit" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
       "tel" -> InputType.TYPE_CLASS_PHONE
-      // 同 TextInputType.visiblePassword：明文显示（transformationMethod = null），
-      // 强制 Gboard 等中文输入法切至纯英文 QWERTY + 顶部数字排，关闭中文拼音候选，且与密文键盘同构零跳动。
+      // Like TextInputType.visiblePassword: plain text (transformationMethod = null) that makes IMEs such as Gboard switch to
+      // an ASCII QWERTY layout with a number row and no composition candidates, laid out like the password keyboard.
       "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
       else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL
     }
 
-    /** 仅 password 使用 PasswordTransformationMethod 密文显示；其余类型 transformationMethod = null。 */
+    /** Only password uses PasswordTransformationMethod (masked); every other type has transformationMethod = null. */
     fun usesPasswordMask(type: String?): Boolean = normalizeInputKind(type) == "password"
 
     /**
-     * confirm-type 与 type 组合映射到 imeOptions：
-     * 未传为 NONE，未知值回退 DONE，均附加 NO_EXTRACT_UI；email / password 额外附加 IME_FLAG_FORCE_ASCII。
+     * Maps confirm-type and type to imeOptions:
+     * NONE when unset, DONE for unknown values, always with NO_EXTRACT_UI; email / password also add IME_FLAG_FORCE_ASCII.
      */
     fun imeOptionsFor(confirmType: String?, type: String? = null): Int {
       val action = when (confirmType?.trim()?.lowercase(java.util.Locale.ROOT)) {
@@ -534,22 +534,22 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       return action or EditorInfo.IME_FLAG_NO_EXTRACT_UI or asciiFlag
     }
 
-    /** maxlength：正整数且 < Int.MAX_VALUE 才限长，否则（含非数字、0、负数、重置）返回 null 表示不限长。 */
+    /** maxlength: a positive integer below Int.MAX_VALUE limits the length; anything else (non-numeric, 0, negative, reset) gives null, no limit. */
     fun normalizeMaxLength(raw: Double?): Int? {
       if (raw == null || raw.isNaN() || raw < 1.0 || raw >= Int.MAX_VALUE.toDouble()) return null
       return raw.toInt()
     }
 
-    /** 编译 input-filter 正则；空串或非法正则返回 null（安全忽略，不抛异常）。 */
+    /** Compiles the input-filter pattern; an empty or invalid pattern gives null (ignored, never throws). */
     fun compileInputFilter(pattern: String?): Regex? {
       if (pattern.isNullOrEmpty()) return null
       return runCatching { Regex(pattern) }.getOrNull()
     }
 
     /**
-     * 本项目 input-filter 语义：删除所有匹配正则的字符（如 "[^0-9]" 只保留数字）。
-     * 先对插入后的完整文本求值以正确处理 "^\\s" 等锚点规则；若匹配影响到插入区以外的既有文本，
-     * 回退为只过滤插入片段，绝不改动既有文本。返回 null 表示原样接受（保留 span）。
+     * input-filter semantics: every character matching the pattern is deleted (for example "[^0-9]" keeps digits only).
+     * The whole text after the insertion is evaluated so anchored rules such as "^\\s" work; if a match would touch existing
+     * text outside the insertion, only the inserted part is filtered and existing text is never changed. null means accept as is (spans kept).
      */
     fun filterInsertion(regex: Regex, dest: CharSequence, dstart: Int, dend: Int, source: CharSequence): CharSequence? {
       if (source.isEmpty()) return null
@@ -569,7 +569,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       return if (segment == insert) null else segment
     }
 
-    /** UTF-16 长度截断，不切断代理对（与 iOS LynxTruncateToMaxLength 对齐）。 */
+    /** Truncates to a UTF-16 length without splitting a surrogate pair (same as iOS LNKTruncateToMaxLength). */
     fun truncateToMaxLength(text: String, maxLength: Int?): String {
       if (maxLength == null || maxLength <= 0 || text.length <= maxLength) return text
       var limit = maxLength
@@ -577,7 +577,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
       return text.substring(0, limit)
     }
 
-    /** 对既有文本整体应用 input-filter 与 maxlength。 */
+    /** Applies input-filter and maxlength to the whole existing text. */
     fun sanitizeText(text: String, regex: Regex?, maxLength: Int?): String {
       val filtered = if (regex != null) runCatching { text.replace(regex, "") }.getOrDefault(text) else text
       return truncateToMaxLength(filtered, maxLength)
@@ -602,8 +602,8 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
     }
 
     /**
-     * 当显式 caret-color 为透明（alpha == 0），或未显式指定非透明 caret-color 且 textColor 为全透明输入层时，
-     * 必须直接关闭 EditText.isCursorVisible，彻底杜绝 MIUI/HyperOS 及首次布局前原生光标泄漏。
+     * When caret-color is explicitly transparent (alpha 0), or no opaque caret-color is set and the text color is fully
+     * transparent, EditText.isCursorVisible is turned off, so no native caret leaks (some ROMs draw it before the first layout).
      */
     fun shouldHideNativeCursor(caretColor: Int?, textColor: Int?): Boolean {
       if (caretColor != null) {
@@ -643,7 +643,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
           val b = hexNibble(hex[2]) * 17
           (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
-        // CSS #RGBA -> Android #AARRGGBB（第 4 位是 Alpha，而非 Android Color.parseColor 的首字节）
+        // CSS #RGBA -> Android #AARRGGBB (the 4th digit is alpha, unlike the first byte in Android Color.parseColor)
         4 -> {
           val r = hexNibble(hex[0]) * 17
           val g = hexNibble(hex[1]) * 17
@@ -656,7 +656,7 @@ class HostInputView(context: LynxContext?) : LynxUI<AppCompatEditText>(context) 
           val rgb = hex.toLong(16).toInt()
           (0xFF shl 24) or (rgb and 0x00FFFFFF)
         }
-        // CSS #RRGGBBAA -> Android #AARRGGBB（末两位是 Alpha，修正 #2563eb00 顺序反转问题）
+        // CSS #RRGGBBAA -> Android #AARRGGBB (the last two digits are alpha)
         8 -> {
           val rgba = hex.toLong(16)
           val r = ((rgba ushr 24) and 0xFFL).toInt()

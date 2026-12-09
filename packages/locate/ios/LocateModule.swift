@@ -4,7 +4,7 @@ import Lynx
 import LynativeKitCore
 import UIKit
 
-/// 定位模块（默认模块名 `HostLocate`）：one foreground position fix from CoreLocation. No third-party location SDK,
+/// Location module (default module name `HostLocate`): one foreground position fix from CoreLocation. No third-party location SDK,
 /// no network, no background location (when-in-use only). Same JS contract as Android `LocateModule.kt`.
 /// Info.plist needs `NSLocationWhenInUseUsageDescription`.
 @objc(LNKLocateModule)

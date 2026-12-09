@@ -12,9 +12,9 @@ public final class StatusBarPlugin: NSObject {
   public static var applyStyle: ((UIStatusBarStyle) -> Void)?
 }
 
-/// 状态栏模块（默认模块名 `HostStatusBar`），与 Android 同一契约 `setStyle(colorHex, darkIcons)`。
-/// iOS 状态栏后面本来就是页面顶色，所以这里只切换图标深浅。iOS 没有导航栏，启动页本来就全屏，
-/// `setNavigationStyle`、`setStartupFullscreen` 只在 Android 有（JS 在 iOS 上不调用）。
+/// Status bar module (default module name `HostStatusBar`), same contract as Android: `setStyle(colorHex, darkIcons)`.
+/// On iOS the page's top color already shows behind the status bar, so only the icon style changes. iOS has no
+/// navigation bar and its launch screen is already full screen, so `setNavigationStyle` and `setStartupFullscreen` exist on Android only.
 @objc(LNKStatusBarModule)
 public class StatusBarModule: NSObject, LynxModule {
   @objc public static var name: String { HostPlugins.names.module("statusBar") }

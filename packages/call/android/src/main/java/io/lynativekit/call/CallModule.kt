@@ -8,9 +8,10 @@ import com.lynx.react.bridge.JavaOnlyMap
 import com.lynx.react.bridge.ReadableMap
 
 /**
- * 通话模块（默认模块名 `HostCall`）：initialize、configureVideo、join、leave、enableMicrophone、setSpeakerphone、
- * enableCamera、switchCamera、renewToken 回 `{ok:true[, engineId]}` 或 `{ok:false, code, message}`；setCallAlert 无回调。
- * 通话事件经 rtc 事件（默认 `hostRtc`）`{type, engineId, ...}` 发给 JS。底层是 [RtcWebHost]（系统 WebView 跑声网 Web SDK）。
+ * Call module (default module name `HostCall`): initialize, configureVideo, join, leave, enableMicrophone,
+ * setSpeakerphone, enableCamera, switchCamera and renewToken answer `{ok:true[, engineId]}` or
+ * `{ok:false, code, message}`; setCallAlert has no callback. Call events reach JS as the rtc event (default
+ * `hostRtc`) `{type, engineId, ...}`. The media layer is [RtcWebHost] (the Agora web SDK in a system WebView).
  */
 class CallModule(context: Context) : LynxModule(context) {
     @LynxMethod
@@ -48,7 +49,7 @@ class CallModule(context: Context) : LynxModule(context) {
         }
     }
 
-    /** 控制未接通阶段的来电响铃震动（incoming）、主叫回铃音（outgoing）或停止（off）。 */
+    /** Before a call connects: incoming ringtone and vibration (incoming), ringback (outgoing), or stop (off). */
     @LynxMethod
     fun setCallAlert(mode: String?) {
         CallAlert.setMode(mContext, mode)

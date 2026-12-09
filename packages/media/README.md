@@ -1,6 +1,6 @@
 # @lynativekit/media
 
-Photo, camera and document pickers, image saving and sharing, text sharing, opening downloaded files in other apps, and Ogg/Opus voice decoding for Lynx apps.
+Photo, camera and document pickers, image saving and sharing, text sharing, opening downloaded files in other apps, and Ogg/Opus audio decoding for Lynx apps.
 
 The plugin processes only the media the user picked or the data the page already holds. It uploads nothing.
 
@@ -39,7 +39,20 @@ Call `MediaPlugin.install()` in `Application.onCreate`, after Lynx is initialize
 | Property | Default | Description |
 |---|---|---|
 | `MediaPlugin.fileProviderAuthority` | `null` | Use the host's own FileProvider. Its paths must cover `cache/share`, `cache/open` and `files/picked`. `null` uses the plugin's provider, `${applicationId}.lynativekit.media`. |
-| `MediaPlugin.maxCameraVideoSeconds` | `15` | Longest camera recording. One extra second is accepted when checking. |
+| `MediaPlugin.maxCameraVideoSeconds` | `0` | Longest camera recording when `captureCamera` gets no `maxSeconds`. `0`: no limit. One extra second is accepted when checking. |
+| `MediaPlugin.maxFileBytes` | 20 MiB | Largest file returned, saved or shared. Larger processed results are reported with `overLimit: 'unread'`; the image original is kept only up to this size. |
+| `MediaPlugin.maxSourceBytes` | 500 MiB | Picked files of this size or larger are rejected before copying with `overLimit: 'limit'`. |
+| `MediaPlugin.maxImageSourceBytes` | 80 MiB | Picked images larger than this are not decoded (`overLimit: 'unread'`). |
+| `MediaPlugin.maxPickCount` | `9` | Most items one album or document pick returns. |
+| `MediaPlugin.imageMaxLongEdge` | `1920` | Long edge of processed images, in pixels. |
+| `MediaPlugin.longImageMaxShortEdge` / `longImageMaxLongEdge` | `1280` / `4096` | Bounds for long images (long edge more than 2.6 times the short edge), so text stays readable. |
+| `MediaPlugin.imageJpegQuality` | `80` | JPEG quality of re-encoded images (1 to 100). |
+| `MediaPlugin.imagePassthroughBytes` | 260 KiB | JPEG, PNG and WebP images up to this size that need no rotation or scaling are returned unchanged. |
+| `MediaPlugin.videoMaxLongEdge` | `1280` | Long edge of transcoded videos (720p). |
+| `MediaPlugin.videoMaxBitrate` | `2000000` | Highest video bit rate of a transcode, in bit/s. |
+| `MediaPlugin.videoTargetBytes` | 18 MiB | The bit rate follows the duration so the transcode stays near this size. |
+| `MediaPlugin.videoPassthroughBytes` | 3 MiB | MP4 videos up to this size are not transcoded. |
+| `MediaPlugin.videoTranscodeTimeoutMs` | `45000` | A transcode still running after this time is abandoned and the original is used. |
 
 The library manifest declares `CAMERA`, `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion` 28), `<queries>` for `VIEW` (`*/*`), `IMAGE_CAPTURE` and `VIDEO_CAPTURE`, and the FileProvider `io.lynativekit.media.MediaFileProvider`.
 
@@ -58,6 +71,18 @@ MethodRegistry.autoRegisterGlobalMethods()
 ```
 
 Add `NSPhotoLibraryAddUsageDescription` to Info.plist for `saveImage`. `pickAlbum` uses PHPicker and needs no photo library permission.
+
+Optional `pickAlbum` settings, static properties of `PickAlbumMethod` set before the first call:
+
+| Property | Default | Description |
+|---|---|---|
+| `maxFileBytes` | 20 MiB | Largest file returned. Larger results are reported with `overLimit: 'unread'`. |
+| `maxSourceBytes` | 500 MiB | Picked files of this size or larger are rejected with `overLimit: 'limit'`. |
+| `imageMaxLongEdge` | `1920` | Long edge of processed images; also caps `thumbnailMaxPixelSize`. |
+| `longImageMaxShortEdge` / `longImageMaxLongEdge` | `1280` / `4096` | Bounds for long images. |
+| `imagePassthroughBytes` | 260 KiB | JPEG and PNG images up to this size that need no rotation or scaling are returned unchanged. |
+| `videoPassthroughBytes` | 3 MiB | MP4 videos up to this size are not exported. |
+| `videoExportPreset` | `nil` | `AVAssetExportSession` preset. `nil` picks by duration: 1280x720 up to 45 s, 960x540 up to 110 s, medium quality beyond. |
 
 ## Usage
 
@@ -89,7 +114,7 @@ await MediaMethods.saveImage(dataUrl(base64, 'image/png'));
 | `selectVisualMedia(mode, maxCount)` | `Promise<PickResult>` | Two-step picking, step 1. Returns metadata and `selectionId` as soon as the picker closes. |
 | `prepareVisualMedia(selectionId, preview)` | `Promise<PickedAsset>` | Step 2. `preview: true` returns only a small cover and duration. `false` copies, orients and compresses. |
 | `pickDocuments(multiple)` | `Promise<PickResult>` | System document picker. |
-| `captureCamera(mode)` | `Promise<PickResult>` | System camera. `'video'` records, `'photo'` takes a picture. |
+| `captureCamera(mode, options?)` | `Promise<PickResult>` | System camera. `'video'` records, `'photo'` takes a picture. `options.maxSeconds` limits the video length (`0`: no limit); without it `MediaPlugin.maxCameraVideoSeconds` applies. A longer video resolves with `tooLong: true`. |
 | `saveImage(base64, mime)` | `Promise<0 \| -1 \| -2>` | Saves to the gallery. `-2`: no storage permission (Android 9 and earlier). |
 | `shareImage(base64, mime)` | `Promise<0 \| -1>` | Opens the share sheet with the image. |
 | `shareText(name, text)` | `Promise<0 \| -1>` | Writes a `.txt` file and opens the share sheet. `name` must match `[A-Za-z0-9._-]{1,80}.txt`. Text is limited to 8 Mi characters. |
@@ -104,8 +129,8 @@ await MediaMethods.saveImage(dataUrl(base64, 'image/png'));
 Processing:
 
 - Picked files are copied into the app's private `files/picked` directory. Empty files and files over the size limit are rejected before copying and reported with `overLimit`.
-- Images are rotated according to EXIF and scaled to a long edge of 1920 px. Long screenshots keep more detail, PNG and GIF pass through, and small images are unchanged. The unscaled original is kept as `originUri`.
-- Videos are transcoded to 720p H.264 with the system MediaCodec. The first frame becomes the cover.
+- Images are rotated according to EXIF and scaled to `imageMaxLongEdge` (default 1920 px). Long screenshots keep more detail, PNG with transparency and GIF keep their format, and small images are unchanged. The unscaled original is kept as `originUri` when it is within `maxFileBytes`.
+- Videos are transcoded to H.264 with the system MediaCodec, scaled to `videoMaxLongEdge` (default 1280 px, 720p). The first frame becomes the cover.
 - If the system Photo Picker is unavailable, the plugin falls back to `ACTION_GET_CONTENT`. If a system screen never returns a result, the request resolves as cancelled when the app returns to the foreground.
 
 `openFile` accepts only existing files under `filesDir` or `cacheDir` after resolving symbolic links. A file ending in `.b64` is decoded from Base64 first. The plugin copies the file to `cache/open/<random>/<sanitized name>`, deletes the previous copy, and offers it with `ACTION_VIEW` and a read grant.
@@ -121,7 +146,7 @@ Each method resolves with a `SparklingResponse` and never rejects. `code` 1 mean
 | `shareImage(payload)` | — | Opens the share sheet with an image. |
 | `shareFile(name, text)` | — | Writes a `.txt` file under `tmp/share/` and opens the share sheet. Same name rule as `shareText`. |
 | `openFile(path, mime, name)` | `data.result` | Opens a file under Documents, Library/Caches or tmp with another app. |
-| `decodeVoice(path)` | `data.path` | Decodes a downloaded Ogg/Opus file to a WAV file in the same directory. |
+| `decodeVoice(path)` | `data.path` | Decodes a downloaded Ogg/Opus audio file to a WAV file in the same directory. |
 
 `PickAlbumParams`:
 

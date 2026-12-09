@@ -4,7 +4,7 @@ import androidx.activity.ComponentActivity
 import com.lynx.react.bridge.JavaOnlyArray
 
 /**
- * What the host gives the plugins: the Activity that shows the business LynxView, and a way to send a Lynx
+ * What the host gives the plugins: the Activity that shows the app's LynxView, and a way to send a Lynx
  * global event to that view. Plugins never reference a concrete Activity or Application class.
  *
  * The usual implementation is three lines in the host Activity:
@@ -19,14 +19,14 @@ import com.lynx.react.bridge.JavaOnlyArray
  * ```
  */
 interface PluginHost {
-    /** The Activity holding the business LynxView. */
+    /** The Activity holding the app's LynxView. */
     val activity: ComponentActivity
 
-    /** Sends [name] with [params] to the business LynxView; called on the main thread. Drop it when no view is loaded. */
+    /** Sends [name] with [params] to the app's LynxView; called on the main thread. Drop it when no view is loaded. */
     fun sendGlobalEvent(name: String, params: JavaOnlyArray)
 
-    /** True while the business LynxView is loaded (plugins only emit "live" events then). Default: always. */
-    fun hasBusinessView(): Boolean = true
+    /** True while the app's LynxView is loaded (plugins only emit "live" events then). Default: always. */
+    fun hasLynxView(): Boolean = true
 }
 
 /**
@@ -46,7 +46,7 @@ interface HostListener {
     fun onIntent(host: PluginHost, intent: android.content.Intent, coldStart: Boolean) {}
 }
 
-/** Reads a file of the business bundle by relative path (for example the RTC web SDK). Null when it has none. */
+/** Reads a file of the app's Lynx bundle by relative path (for example the RTC web SDK). Null when it has none. */
 fun interface BundleFileReader {
     fun read(relativePath: String): ByteArray?
 }

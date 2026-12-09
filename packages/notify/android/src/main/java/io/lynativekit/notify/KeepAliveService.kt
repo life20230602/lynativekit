@@ -7,24 +7,25 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import io.lynativekit.core.HostPlugins
 
 /**
- * While JS has `keepAlive(true)` on, this `remoteMessaging` foreground service keeps the process running in the
- * background, so the WebSocket that lives in the business JS keeps its heartbeat and messages keep arriving. Without it
- * Android freezes the backgrounded process within seconds and the connection is dropped by the server or the system.
+ * While JS has `keepAlive(true)` on, this foreground service keeps the process running in the background, so work
+ * that lives in the page's JS (for example a network connection and its heartbeat) keeps running. Without it Android
+ * freezes a backgrounded process within seconds.
  *
- * - On and off follow `HostNotify.keepAlive(on)`. Disable the whole service with [NotifyPlugin.inboxService] = false.
- * - It only ever starts while the Activity is visible (Android 12+ rule); a request made earlier waits ([InboxState]).
- *   It is started with startService and promotes itself, so a refused promotion ends quietly instead of crashing.
- * - START_NOT_STICKY and stopWithTask: the business JS lives in the Activity's LynxView, so once that is gone (process
- *   killed, task swiped away, Activity destroyed) there is nothing to keep running and the service is not brought back.
+ * - On and off follow `HostNotify.keepAlive(on)`. Disable the service with [NotifyPlugin.keepAliveService] = false.
+ * - The foreground service type is [NotifyPlugin.keepAliveServiceType] (library manifest: `remoteMessaging`).
+ * - It only ever starts while the Activity is visible (Android 12+ rule); a request made earlier waits
+ *   ([KeepAliveState]). It is started with startService and promotes itself, so a refused promotion ends quietly
+ *   instead of crashing.
+ * - START_NOT_STICKY and stopWithTask: the JS lives in the Activity's LynxView, so once that is gone (process killed,
+ *   task swiped away, Activity destroyed) there is nothing to keep running and the service is not brought back.
  * - No wake lock, no restart tricks, no boot start.
  */
-class InboxService : Service() {
+class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -40,7 +41,7 @@ class InboxService : Service() {
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        if (state.commanded(hostAlive = HostPlugins.hasBusinessView())) {
+        if (state.commanded(hostAlive = HostPlugins.hasLynxView())) {
             lower()
             stopSelfResult(startId)
         }
@@ -57,8 +58,8 @@ class InboxService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, NotifyPlugin.texts.inboxChannel, NotificationManager.IMPORTANCE_LOW).apply {
-                    description = NotifyPlugin.texts.inboxChannelDescription
+                NotificationChannel(CHANNEL, NotifyPlugin.texts.keepAliveChannel, NotificationManager.IMPORTANCE_LOW).apply {
+                    description = NotifyPlugin.texts.keepAliveChannelDescription
                     setSound(null, null)
                     enableVibration(false)
                     enableLights(false)
@@ -73,7 +74,8 @@ class InboxService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
         val notification = builder
-            .setContentTitle(applicationInfo.loadLabel(packageManager))
+            .setContentTitle(NotifyPlugin.texts.keepAliveTitle ?: applicationInfo.loadLabel(packageManager))
+            .apply { NotifyPlugin.texts.keepAliveText?.let { setContentText(it) } }
             .setSmallIcon(NotifyPlugin.smallIcon(this))
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -82,7 +84,7 @@ class InboxService : Service() {
             .apply { if (launch != null) setContentIntent(launch) }
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            startForeground(ID, notification, NotifyPlugin.keepAliveServiceType)
         } else {
             startForeground(ID, notification)
         }
@@ -93,30 +95,30 @@ class InboxService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "host_inbox"
+        private const val CHANNEL = "keep_alive"
         private const val ID = 4310
 
-        internal val state = InboxState()
+        internal val state = KeepAliveState()
 
         /** Between the host Activity's onStart and onStop (from [NotifyPlugin]). */
         @Volatile private var visible = false
 
         /** `keepAlive(true)`. */
         fun enable(context: Context) {
-            if (state.want(visible) == InboxState.Begin.NOW) begin(context.applicationContext)
+            if (state.want(visible) == KeepAliveState.Begin.NOW) begin(context.applicationContext)
         }
 
-        /** `keepAlive(false)`, or the Activity holding the business JS was destroyed. */
+        /** `keepAlive(false)`, or the Activity holding the LynxView was destroyed. */
         fun disable(context: Context) {
-            if (state.unwant() == InboxState.End.NOW) {
-                try { context.applicationContext.stopService(Intent(context.applicationContext, InboxService::class.java)) } catch (_: Exception) {}
+            if (state.unwant() == KeepAliveState.End.NOW) {
+                try { context.applicationContext.stopService(Intent(context.applicationContext, KeepAliveService::class.java)) } catch (_: Exception) {}
             }
         }
 
         /** Host onStart: a start that had to wait for the app to be visible goes now. */
         fun hostShown(context: Context) {
             visible = true
-            if (state.shown() == InboxState.Begin.NOW) begin(context.applicationContext)
+            if (state.shown() == KeepAliveState.Begin.NOW) begin(context.applicationContext)
         }
 
         /** Host onStop. A running service is left alone: running in the background is what it is for. */
@@ -128,7 +130,7 @@ class InboxService : Service() {
             try {
                 // The app is visible here, so a plain startService is allowed and carries no "must call
                 // startForeground within 5 s or crash" contract.
-                app.startService(Intent(app, InboxService::class.java))
+                app.startService(Intent(app, KeepAliveService::class.java))
             } catch (_: Exception) {
                 state.beginFailed()
             }
