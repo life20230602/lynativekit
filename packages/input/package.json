@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/input",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "<input> and <textarea> elements for Lynx with blur, setValue, password type and transparent caret.",
   "license": "Apache-2.0 AND MIT",
   "type": "module",
@@ -27,7 +27,7 @@
     "NOTICE"
   ],
   "dependencies": {
-    "@lynativekit/core": "0.4.0"
+    "@lynativekit/core": "0.4.1"
   },
   "scripts": {
     "build": "tsc -b",

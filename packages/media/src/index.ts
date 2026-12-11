@@ -76,7 +76,7 @@ export const Media = {
   /** True when the host registered the module (Android hosts). */
   isAvailable: (): boolean => hasHost('media'),
   /** True when the host has this method (older hosts may lack the two-step picker or `openFile`). */
-  has: (method: 'pickVisualMedia' | 'selectVisualMedia' | 'prepareVisualMedia' | 'pickDocuments' | 'captureCamera' | 'saveImage' | 'shareImage' | 'shareText' | 'openFile'): boolean =>
+  has: (method: 'pickVisualMedia' | 'selectVisualMedia' | 'prepareVisualMedia' | 'pickDocuments' | 'captureCamera' | 'saveImage' | 'shareImage' | 'shareText' | 'openFile' | 'writeImageFile' | 'clearImageFiles'): boolean =>
     hasHost('media', method),
 
   /** System photo picker; copies, orients and compresses in one step. */
@@ -121,6 +121,19 @@ export const Media = {
    */
   openFile: async (path: string, mime: string, name: string): Promise<OpenFileResult> =>
     asOpen(await callHost('media', 'openFile', path, mime, name)),
+
+  /**
+   * Writes a picture the page holds into the plugin's cache directory so `<image>` can show it from a file:// address
+   * (a data: address is decoded again by every `<image>`). `name` is `<key>-<version>.<jpg|jpeg|png|gif|webp>` (key and
+   * version `[A-Za-z0-9_]{1,64}`); other files of the same key are removed. Answers the file:// address, or `""`.
+   */
+  writeImageFile: async (name: string, base64: string): Promise<string> => {
+    const raw = await callHost('media', 'writeImageFile', name, base64);
+    return typeof raw === 'string' ? raw : '';
+  },
+
+  /** Removes every file {@link Media.writeImageFile} wrote. */
+  clearImageFiles: async (): Promise<MediaCode> => asCode(await callHost('media', 'clearImageFiles')),
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -181,6 +194,13 @@ export const MediaMethods = {
 
   /** Decodes a downloaded Ogg/Opus audio file to WAV next to it; `data.path` is the WAV. */
   decodeVoice: (path: string): Promise<SparklingResponse<{ path?: string }>> => callSparkling('decodeVoice', { path }),
+
+  /** Same as Android {@link Media.writeImageFile}; `data.path` is the file:// address. Fails with `"write failed"`. */
+  writeImageFile: (name: string, base64: string): Promise<SparklingResponse<{ path?: string }>> =>
+    callSparkling('writeImageFile', { name, base64 }),
+
+  /** Removes every file {@link MediaMethods.writeImageFile} wrote. */
+  clearImageFiles: (): Promise<SparklingResponse> => callSparkling('clearImageFiles', {}),
 } as const;
 
 /** Builds a data URL from Base64 and a MIME type (for {@link MediaMethods.saveImage} / `shareImage`). */

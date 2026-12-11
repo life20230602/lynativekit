@@ -49,6 +49,8 @@ export const DEFAULT_HOST_NAMES = {
   'media.shareImage': 'shareImage',
   'media.shareText': 'shareText',
   'media.openFile': 'openFile',
+  'media.writeImageFile': 'writeImageFile',
+  'media.clearImageFiles': 'clearImageFiles',
 
   'module.scan': 'HostScan',
   'scan.cameraPermission': 'cameraPermission',
@@ -99,6 +101,8 @@ export const DEFAULT_HOST_NAMES = {
   'method.shareFile': 'host.shareFile',
   'method.openFile': 'host.openFile',
   'method.decodeVoice': 'host.decodeVoice',
+  'method.writeImageFile': 'host.writeImageFile',
+  'method.clearImageFiles': 'host.clearImageFiles',
 
 
   'node.imeCloser': 'host-ime-closer',

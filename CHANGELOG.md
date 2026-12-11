@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-11
+
+Adds picture cache files to `@lynativekit/media`. No breaking changes; all packages move to 0.4.1 together.
+
+### Added
+
+- `@lynativekit/media`: `writeImageFile(name, base64)` and `clearImageFiles()` on both platforms (Android `Media`, iOS `MediaMethods`). `writeImageFile` writes a picture the page already holds (for example a decoded avatar) to a cache file and answers its `file://` address, so `<image>` decodes it once instead of decoding a `data:` address for every view. `name` is `<key>-<version>.<jpg|jpeg|png|gif|webp>`; writing removes other files of the same key; the bytes must match the format's signature. Settings: Android `MediaPlugin.imageFileDirectory` (default `lynativekit-images`), `maxImageFileBytes` (2 MiB), `maxImageFiles` (300); iOS `ImageFiles.directoryName`, `maxBytes`, `maxFiles`.
+- `@lynativekit/core`: names-table codes `media.writeImageFile`, `media.clearImageFiles`, `method.writeImageFile` and `method.clearImageFiles`.
+
 ## 0.4.0 - 2026-12-10
 
 Adds iOS remote notifications (APNs) to `@lynativekit/notify`. No breaking changes; all packages move to 0.4.0 together.

@@ -44,6 +44,8 @@ public final class HostNames: NSObject {
     "media.shareImage": "shareImage",
     "media.shareText": "shareText",
     "media.openFile": "openFile",
+    "media.writeImageFile": "writeImageFile",
+    "media.clearImageFiles": "clearImageFiles",
     "module.scan": "HostScan",
     "scan.cameraPermission": "cameraPermission",
     "scan.requestCamera": "requestCamera",
@@ -87,6 +89,8 @@ public final class HostNames: NSObject {
     "method.shareFile": "host.shareFile",
     "method.openFile": "host.openFile",
     "method.decodeVoice": "host.decodeVoice",
+    "method.writeImageFile": "host.writeImageFile",
+    "method.clearImageFiles": "host.clearImageFiles",
     "node.imeCloser": "host-ime-closer",
   ]
 

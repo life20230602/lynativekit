@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/core",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shared native host bridge for Lynx plugins: names table, module lookup, event subscription, Sparkling method calls.",
   "license": "MIT",
   "type": "module",

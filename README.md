@@ -232,6 +232,7 @@ Native module names, global event names and iOS Sparkling method names are looke
 | `event.remoteToken`, `event.remoteTokenError`, `event.remoteMessage` | `hostRemoteToken`, `hostRemoteTokenError`, `hostRemoteMessage` |
 | `method.pickAlbum`, `method.saveImage`, `method.shareImage` | `host.pickAlbum`, `host.saveImage`, `host.shareImage` |
 | `method.shareFile`, `method.openFile`, `method.decodeVoice` | `host.shareFile`, `host.openFile`, `host.decodeVoice` |
+| `method.writeImageFile`, `method.clearImageFiles` | `host.writeImageFile`, `host.clearImageFiles` |
 | `node.imeCloser` | `host-ime-closer` |
 
 The full table is in [`host-names.example.json`](host-names.example.json). To rename, load the same table on both sides. Set it natively before the plugins register their modules:

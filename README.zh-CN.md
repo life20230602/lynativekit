@@ -232,6 +232,7 @@ API 约定：
 | `event.remoteToken`、`event.remoteTokenError`、`event.remoteMessage` | `hostRemoteToken`、`hostRemoteTokenError`、`hostRemoteMessage` |
 | `method.pickAlbum`、`method.saveImage`、`method.shareImage` | `host.pickAlbum`、`host.saveImage`、`host.shareImage` |
 | `method.shareFile`、`method.openFile`、`method.decodeVoice` | `host.shareFile`、`host.openFile`、`host.decodeVoice` |
+| `method.writeImageFile`、`method.clearImageFiles` | `host.writeImageFile`、`host.clearImageFiles` |
 | `node.imeCloser` | `host-ime-closer` |
 
 完整的表见 [`host-names.example.json`](host-names.example.json)。改名时两端加载同一份表，原生侧须在插件登记模块之前设置：

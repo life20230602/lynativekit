@@ -84,6 +84,18 @@ object MediaPlugin {
     @JvmStatic
     var videoTranscodeTimeoutMs: Long = 45_000L
 
+    /** Directory under cacheDir that `writeImageFile` writes to (`clearImageFiles` removes it). */
+    @JvmStatic
+    var imageFileDirectory: String = "lynativekit-images"
+
+    /** Largest picture `writeImageFile` accepts, in bytes. */
+    @JvmStatic
+    var maxImageFileBytes: Int = 2 * 1024 * 1024
+
+    /** Most files `writeImageFile` keeps; the oldest are removed beyond this. */
+    @JvmStatic
+    var maxImageFiles: Int = 300
+
     private var installed = false
 
     @JvmStatic

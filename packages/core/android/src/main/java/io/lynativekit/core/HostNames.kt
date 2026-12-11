@@ -63,6 +63,8 @@ class HostNames private constructor(private val table: Map<String, String>) {
             "media.shareImage" to "shareImage",
             "media.shareText" to "shareText",
             "media.openFile" to "openFile",
+            "media.writeImageFile" to "writeImageFile",
+            "media.clearImageFiles" to "clearImageFiles",
             "module.scan" to "HostScan",
             "scan.cameraPermission" to "cameraPermission",
             "scan.requestCamera" to "requestCamera",
@@ -106,6 +108,8 @@ class HostNames private constructor(private val table: Map<String, String>) {
             "method.shareFile" to "host.shareFile",
             "method.openFile" to "host.openFile",
             "method.decodeVoice" to "host.decodeVoice",
+            "method.writeImageFile" to "host.writeImageFile",
+            "method.clearImageFiles" to "host.clearImageFiles",
             "node.imeCloser" to "host-ime-closer",
         )
 

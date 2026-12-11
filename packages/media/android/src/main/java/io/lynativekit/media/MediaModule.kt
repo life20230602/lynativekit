@@ -284,6 +284,69 @@ class MediaModule(context: Context) : LynxModule(context) {
         }
     }
 
+    /**
+     * Writes one picture the page already holds (for example an avatar it downloaded and decoded) into
+     * cache/<[MediaPlugin.imageFileDirectory]> so `<image>` can show it from a file:// address. JS cannot write binary
+     * files, and a base64 data: address is decoded again by every `<image>` that shows it. Only the bytes passed in are
+     * written; nothing is downloaded or uploaded. [name] is "<key>-<version>.<jpg|jpeg|png|gif|webp>" (key and version
+     * `[A-Za-z0-9_]{1,64}`); writing removes other files of the same key. The bytes must start with that picture
+     * type's signature and be at most [MediaPlugin.maxImageFileBytes]. At most [MediaPlugin.maxImageFiles] files are
+     * kept (oldest removed). A file of the same name and size is reused. Answers the file:// address, or "" on failure.
+     */
+    @LynxMethod
+    fun writeImageFile(name: String?, base64: String?, callback: Callback?) {
+        val match = name?.let { IMAGE_FILE_NAME.matchEntire(it) }
+        val limit = MediaPlugin.maxImageFileBytes.coerceIn(1, Int.MAX_VALUE / 2)
+        if (match == null || base64.isNullOrEmpty() || base64.length > limit.toLong() * 4 / 3 + 8) { callback?.invoke(""); return }
+        imageFileExecutor.execute {
+            val answer = try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                if (bytes.isEmpty() || bytes.size > limit || !imageSignatureMatches(bytes, match.groupValues[3])) ""
+                else {
+                    val directory = imageFileDirectory().apply { mkdirs() }
+                    val target = File(directory, name!!)
+                    if (!(target.isFile && target.length() == bytes.size.toLong())) {
+                        val part = File(directory, "$name.part")
+                        FileOutputStream(part).use { it.write(bytes); it.fd.sync() }
+                        if (!part.renameTo(target)) { part.delete(); throw IOException("rename") }
+                    }
+                    val prefix = "${match.groupValues[1]}-"
+                    val files = directory.listFiles()?.filter { it.isFile } ?: emptyList()
+                    files.filter { it.name.startsWith(prefix) && it.name != name }.forEach { it.delete() }
+                    val kept = files.filter { it.exists() && !it.name.endsWith(".part") }
+                    val most = MediaPlugin.maxImageFiles.coerceAtLeast(1)
+                    if (kept.size > most) {
+                        kept.filter { it.name != name }.sortedBy { it.lastModified() }.take(kept.size - most).forEach { it.delete() }
+                    }
+                    Uri.fromFile(target).toString()
+                }
+            } catch (_: Exception) { "" }
+            callback?.invoke(answer)
+        }
+    }
+
+    /** Removes every file [writeImageFile] wrote (for example on logout). Results: 0 removed, -1 failed. */
+    @LynxMethod
+    fun clearImageFiles(callback: Callback?) {
+        imageFileExecutor.execute {
+            val ok = try { imageFileDirectory().let { !it.exists() || it.deleteRecursively() } } catch (_: Exception) { false }
+            callback?.invoke(if (ok) 0 else -1)
+        }
+    }
+
+    private fun imageFileDirectory(): File = File(mContext.cacheDir, MediaPlugin.imageFileDirectory)
+
+    private fun imageSignatureMatches(bytes: ByteArray, extension: String): Boolean {
+        fun at(index: Int, value: Int) = bytes.size > index && (bytes[index].toInt() and 0xff) == value
+        return when (extension) {
+            "jpg", "jpeg" -> at(0, 0xff) && at(1, 0xd8) && at(2, 0xff)
+            "png" -> at(0, 0x89) && at(1, 0x50) && at(2, 0x4e) && at(3, 0x47)
+            "gif" -> at(0, 0x47) && at(1, 0x49) && at(2, 0x46)
+            "webp" -> at(0, 0x52) && at(1, 0x49) && at(2, 0x46) && at(3, 0x46) && at(8, 0x57) && at(9, 0x45) && at(10, 0x42) && at(11, 0x50)
+            else -> false
+        }
+    }
+
     @LynxMethod
     fun pickVisualMedia(mediaMode: String?, maxCount: Int, callback: Callback?) {
         pickVisual(mediaMode, maxCount, callback, deferred = mediaMode == "album-selection")
@@ -1132,6 +1195,8 @@ class MediaModule(context: Context) : LynxModule(context) {
         private val TEXT_NAME = Regex("^[A-Za-z0-9._-]{1,80}\\.txt$")
         private const val MAX_OPEN_SOURCE_BYTES = 512L * 1024L * 1024L
         private val OPEN_NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+        private val IMAGE_FILE_NAME = Regex("^([A-Za-z0-9_]{1,64})-([A-Za-z0-9_]{1,64})\\.(jpg|jpeg|png|gif|webp)$")
+        private val imageFileExecutor by lazy { Executors.newSingleThreadExecutor() }
         private val OPEN_MIME = Regex("^[a-z0-9][a-z0-9.+-]{0,62}/[a-z0-9*][a-z0-9.+*-]{0,126}$")
         private val ioExecutor by lazy { Executors.newSingleThreadExecutor() }
         private val selectionExecutor by lazy { Executors.newSingleThreadExecutor() }

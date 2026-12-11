@@ -18,6 +18,7 @@ The two platforms expose different APIs:
 | Share text as `.txt` | `shareText` | `shareFile` |
 | Open file in another app | `openFile` | `openFile` |
 | Decode Ogg/Opus to WAV | — | `decodeVoice` |
+| Write a picture to a cache file | `writeImageFile`, `clearImageFiles` | `writeImageFile`, `clearImageFiles` |
 | Native interface | Lynx module, minSdk 24 | Sparkling methods, iOS 15.0 |
 
 ## Installation
@@ -53,6 +54,9 @@ Call `MediaPlugin.install()` in `Application.onCreate`, after Lynx is initialize
 | `MediaPlugin.videoTargetBytes` | 18 MiB | The bit rate follows the duration so the transcode stays near this size. |
 | `MediaPlugin.videoPassthroughBytes` | 3 MiB | MP4 videos up to this size are not transcoded. |
 | `MediaPlugin.videoTranscodeTimeoutMs` | `45000` | A transcode still running after this time is abandoned and the original is used. |
+| `MediaPlugin.imageFileDirectory` | `lynativekit-images` | Directory under `cacheDir` that `writeImageFile` writes to. |
+| `MediaPlugin.maxImageFileBytes` | 2 MiB | Largest picture `writeImageFile` accepts. |
+| `MediaPlugin.maxImageFiles` | `300` | Most files `writeImageFile` keeps; the oldest are removed beyond this. |
 
 The library manifest declares `CAMERA`, `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion` 28), `<queries>` for `VIEW` (`*/*`), `IMAGE_CAPTURE` and `VIDEO_CAPTURE`, and the FileProvider `io.lynativekit.media.MediaFileProvider`.
 
@@ -67,6 +71,8 @@ _ = ShareImageMethod.self
 _ = ShareFileMethod.self
 _ = OpenFileMethod.self
 _ = DecodeVoiceMethod.self
+_ = WriteImageFileMethod.self
+_ = ClearImageFilesMethod.self
 MethodRegistry.autoRegisterGlobalMethods()
 ```
 
@@ -83,6 +89,8 @@ Optional `pickAlbum` settings, static properties of `PickAlbumMethod` set before
 | `imagePassthroughBytes` | 260 KiB | JPEG and PNG images up to this size that need no rotation or scaling are returned unchanged. |
 | `videoPassthroughBytes` | 3 MiB | MP4 videos up to this size are not exported. |
 | `videoExportPreset` | `nil` | `AVAssetExportSession` preset. `nil` picks by duration: 1280x720 up to 45 s, 960x540 up to 110 s, medium quality beyond. |
+
+`writeImageFile` settings, static properties of `ImageFiles` (`LNKImageFiles`): `directoryName` (default `lynativekit-images`, under Library/Caches), `maxBytes` (2 MiB) and `maxFiles` (300).
 
 ## Usage
 
@@ -119,6 +127,8 @@ await MediaMethods.saveImage(dataUrl(base64, 'image/png'));
 | `shareImage(base64, mime)` | `Promise<0 \| -1>` | Opens the share sheet with the image. |
 | `shareText(name, text)` | `Promise<0 \| -1>` | Writes a `.txt` file and opens the share sheet. `name` must match `[A-Za-z0-9._-]{1,80}.txt`. Text is limited to 8 Mi characters. |
 | `openFile(path, mime, name)` | `Promise<'ok' \| 'no-app' \| 'bad-path' \| 'fail'>` | Opens a local file with another app. |
+| `writeImageFile(name, base64)` | `Promise<string>` | Writes a picture the page holds to a cache file and answers its `file://` address (`""` on failure). See below. |
+| `clearImageFiles()` | `Promise<0 \| -1>` | Removes every file `writeImageFile` wrote. |
 
 `base64` may include a `data:` prefix.
 
@@ -132,6 +142,8 @@ Processing:
 - Images are rotated according to EXIF and scaled to `imageMaxLongEdge` (default 1920 px). Long screenshots keep more detail, PNG with transparency and GIF keep their format, and small images are unchanged. The unscaled original is kept as `originUri` when it is within `maxFileBytes`.
 - Videos are transcoded to H.264 with the system MediaCodec, scaled to `videoMaxLongEdge` (default 1280 px, 720p). The first frame becomes the cover.
 - If the system Photo Picker is unavailable, the plugin falls back to `ACTION_GET_CONTENT`. If a system screen never returns a result, the request resolves as cancelled when the app returns to the foreground.
+
+`writeImageFile` exists because JS cannot write binary files and a `data:` address is decoded again by every `<image>` that shows it; a `file://` address is decoded once and cached by the image loader. `name` is `<key>-<version>.<ext>` with key and version `[A-Za-z0-9_]{1,64}` and ext `jpg`, `jpeg`, `png`, `gif` or `webp`. The bytes must start with that format's signature and be within `maxImageFileBytes`. Writing removes other files of the same key; a file of the same name and size is reused; beyond `maxImageFiles` the oldest files are removed. Nothing is downloaded or uploaded.
 
 `openFile` accepts only existing files under `filesDir` or `cacheDir` after resolving symbolic links. A file ending in `.b64` is decoded from Base64 first. The plugin copies the file to `cache/open/<random>/<sanitized name>`, deletes the previous copy, and offers it with `ACTION_VIEW` and a read grant.
 
@@ -147,6 +159,8 @@ Each method resolves with a `SparklingResponse` and never rejects. `code` 1 mean
 | `shareFile(name, text)` | — | Writes a `.txt` file under `tmp/share/` and opens the share sheet. Same name rule as `shareText`. |
 | `openFile(path, mime, name)` | `data.result` | Opens a file under Documents, Library/Caches or tmp with another app. |
 | `decodeVoice(path)` | `data.path` | Decodes a downloaded Ogg/Opus audio file to a WAV file in the same directory. |
+| `writeImageFile(name, base64)` | `data.path` | Same rules as on Android, under `Library/Caches/lynativekit-images/`. Fails with `'write failed'`. |
+| `clearImageFiles()` | — | Removes every file `writeImageFile` wrote. |
 
 `PickAlbumParams`:
 
@@ -177,7 +191,7 @@ Failure messages: `'cancelled'` when the user dismisses a share sheet, and `'no-
 
 Android: default name `HostMedia`, code `module.media`. Method codes: `media.*`.
 
-iOS: Sparkling methods with codes `method.pickAlbum`, `method.saveImage`, `method.shareImage`, `method.shareFile`, `method.openFile` and `method.decodeVoice`. Default names: `host.pickAlbum`, `host.saveImage`, `host.shareImage`, `host.shareFile`, `host.openFile`, `host.decodeVoice`.
+iOS: Sparkling methods with codes `method.pickAlbum`, `method.saveImage`, `method.shareImage`, `method.shareFile`, `method.openFile`, `method.decodeVoice`, `method.writeImageFile` and `method.clearImageFiles`. Default names: `host.pickAlbum`, `host.saveImage`, `host.shareImage`, `host.shareFile`, `host.openFile`, `host.decodeVoice`, `host.writeImageFile`, `host.clearImageFiles`.
 
 ## License
 

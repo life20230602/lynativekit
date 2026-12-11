@@ -21,7 +21,7 @@ let modules: [AnyClass] = [
 #if canImport(LynativeKitMedia)
 let methods: [AnyClass] = [
   PickAlbumMethod.self, SaveImageMethod.self, ShareImageMethod.self, ShareFileMethod.self, OpenFileMethod.self,
-  DecodeVoiceMethod.self,
+  DecodeVoiceMethod.self, WriteImageFileMethod.self, ClearImageFilesMethod.self,
 ]
 #endif
 NotifyCenter.shared.startIfNeeded()

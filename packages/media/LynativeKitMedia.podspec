@@ -5,7 +5,7 @@ package = JSON.parse(File.read(File.join(__dir__, 'package.json')))
 Pod::Spec.new do |s|
   s.name = 'LynativeKitMedia'
   s.version = package['version']
-  s.summary = 'Sparkling methods: pickAlbum, saveImage, shareImage, shareFile, openFile, decodeVoice.'
+  s.summary = 'Sparkling methods: pickAlbum, saveImage, shareImage, shareFile, openFile, decodeVoice, writeImageFile, clearImageFiles.'
   s.description = 'Part of lynativekit: native Lynx plugins whose JS contract is documented in README.md (npm package @lynativekit/media).'
   s.homepage = 'https://github.com/life20230602/lynativekit'
   s.license = { :type => 'MIT', :file => 'LICENSE' }
