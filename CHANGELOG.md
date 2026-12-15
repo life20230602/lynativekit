@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-15
+
+Fixes the bottom padding of `@lynativekit/statusbar` on Android. No breaking changes; all packages move to 0.4.2 together.
+
 ### Fixed
 
 - `@lynativekit/statusbar` (Android): `wrapContent` pads the bottom by the part of the box the navigation bar or keyboard actually covers, measured from the box's position on screen, instead of the raw inset. On ROMs that still shrink the window for the keyboard under Android 15+ edge to edge (seen on Huawei / Honor), the keyboard was given room twice and pages were left only the screen minus two keyboards tall. Unchanged where the window is not resized.
