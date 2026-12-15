@@ -78,6 +78,25 @@ object StatusBarPlugin {
      * fullscreen). Use it as the Activity content when the plugin manages the window. Re-applies the status icon shade
      * when system UI hands the bars back (permission dialogs, notification shade, some ROM gestures reset it).
      */
+    /**
+     * How much of the box the bottom bar or the keyboard really covers. Insets are heights measured from the bottom of the
+     * screen, so the cover is the box's bottom on screen minus the top of the covered area. With Android 15+ edge to edge,
+     * adjustResize no longer shrinks the window, the box reaches the bottom of the screen and the cover is the whole inset.
+     * Some ROMs (seen on Huawei / Honor) still shrink the window above the keyboard: the box already ends above it, the
+     * cover is 0, and padding by the keyboard height again would leave the page only screen minus two keyboards tall.
+     * Falls back to the inset when the position cannot be measured.
+     */
+    private fun bottomCover(activity: Activity, view: View, inset: Int): Int {
+        if (inset <= 0) return 0
+        val screenBottom = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds.bottom else null
+        }.getOrNull() ?: return inset
+        if (view.height <= 0) return inset
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return (location[1] + view.height - (screenBottom - inset)).coerceIn(0, inset)
+    }
+
     @JvmStatic
     fun wrapContent(activity: Activity, content: View): FrameLayout {
         val box = FrameLayout(activity)
@@ -89,9 +108,13 @@ object StatusBarPlugin {
             } else {
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-                v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                v.setPadding(bars.left, bars.top, bars.right, bottomCover(activity, v, maxOf(bars.bottom, ime.bottom)))
             }
             WindowInsetsCompat.CONSUMED
+        }
+        // The bottom padding depends on where the box ends on screen (see bottomCover); re-apply when a resize moves it.
+        box.addOnLayoutChangeListener { v, _, _, _, bottom, _, _, _, oldBottom ->
+            if (bottom != oldBottom) ViewCompat.requestApplyInsets(v)
         }
         box.doOnAttach { attached ->
             WindowCompat.getInsetsController(activity.window, attached).addOnControllableInsetsChangedListener { _, types ->
