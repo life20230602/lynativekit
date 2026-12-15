@@ -2,6 +2,7 @@ package io.lynativekit.statusbar
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -79,28 +80,42 @@ object StatusBarPlugin {
      * when system UI hands the bars back (permission dialogs, notification shade, some ROM gestures reset it).
      */
     /**
-     * How much of the box the system bars, cutout or keyboard really cover (left, top, right, bottom). Insets are thicknesses
-     * measured from the screen edges, so the cover is the overlap of the box (where it sits on screen) with the covered area.
-     * With Android 15+ edge to edge the window fills the screen and adjustResize no longer shrinks it, so the cover is the
-     * whole inset. Some ROMs (seen on Huawei / Honor) still place the window below the status bar and shrink it above the
-     * keyboard: the box already avoids them, the cover is 0, and padding again would leave a blank band under the status bar
-     * and a page only the screen minus two keyboards tall. Falls back to the insets when the position cannot be measured.
+     * How much of the box the system bars, cutout or keyboard really cover (left, top, right, bottom). Only used on Android 15+;
+     * older systems avoid the bars and the keyboard themselves (see wrapContent). With Android 15+ edge to edge the window fills
+     * the screen and adjustResize no longer shrinks it, so the cover is the whole inset. Some ROMs (seen on Huawei / Honor) still
+     * place the window below the status bar and shrink it above the keyboard: the box already avoids them and the cover is 0.
+     * The covered area is the window's visible display frame (system bars and keyboard already taken out), compared with where
+     * the box sits on screen; falls back to the screen bounds, then to the raw insets, when it cannot be measured.
      */
     private fun coveredSides(activity: Activity, view: View, left: Int, top: Int, right: Int, bottom: Int): IntArray {
         val raw = intArrayOf(left, top, right, bottom)
-        val screen = runCatching {
-            if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds else null
-        }.getOrNull() ?: return raw
         if (view.width <= 0 || view.height <= 0) return raw
         val location = IntArray(2)
         view.getLocationOnScreen(location)
+        val viewRight = location[0] + view.width
+        val viewBottom = location[1] + view.height
+        val visible = Rect().also { view.getWindowVisibleDisplayFrame(it) }
+        if (visible.width() > 0 && visible.height() > 0) {
+            lastVisibleFrame = Rect(visible)
+            return intArrayOf(
+                (visible.left - location[0]).coerceIn(0, left),
+                (visible.top - location[1]).coerceIn(0, top),
+                (viewRight - visible.right).coerceIn(0, right),
+                (viewBottom - visible.bottom).coerceIn(0, bottom),
+            )
+        }
+        val screen = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds else null
+        }.getOrNull() ?: return raw
         return intArrayOf(
             (screen.left + left - location[0]).coerceIn(0, left),
             (screen.top + top - location[1]).coerceIn(0, top),
-            (location[0] + view.width - (screen.right - right)).coerceIn(0, right),
-            (location[1] + view.height - (screen.bottom - bottom)).coerceIn(0, bottom),
+            (viewRight - (screen.right - right)).coerceIn(0, right),
+            (viewBottom - (screen.bottom - bottom)).coerceIn(0, bottom),
         )
     }
+
+    private var lastVisibleFrame: Rect? = null
 
     @JvmStatic
     fun wrapContent(activity: Activity, content: View): FrameLayout {
@@ -108,7 +123,10 @@ object StatusBarPlugin {
         (content.parent as? ViewGroup)?.removeView(content)
         box.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         ViewCompat.setOnApplyWindowInsetsListener(box) { v, insets ->
-            if (fullscreen) {
+            // Android 14 and older: the decor avoids the system bars and adjustResize shrinks the window above the keyboard, so
+            // the box never pads. Some ROMs (Huawei Enjoy 60, HarmonyOS 3.0) still report those insets to the app; padding by them
+            // gave a blank band under the status bar and a page avoiding the keyboard twice.
+            if (fullscreen || Build.VERSION.SDK_INT < 35) {
                 v.setPadding(0, 0, 0, 0)
             } else {
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -121,6 +139,15 @@ object StatusBarPlugin {
         // The padding depends on where the box sits on screen (see coveredSides); re-apply when the system moves or resizes it.
         box.addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) ViewCompat.requestApplyInsets(v)
+        }
+        // On some devices the visible display frame (keyboard, bars) only settles after the insets callback: re-apply once
+        // layout finishes with a different visible frame.
+        box.viewTreeObserver.addOnGlobalLayoutListener {
+            val visible = Rect().also { box.getWindowVisibleDisplayFrame(it) }
+            if (!fullscreen && Build.VERSION.SDK_INT >= 35 && visible.width() > 0 && visible != lastVisibleFrame) {
+                lastVisibleFrame = Rect(visible)
+                ViewCompat.requestApplyInsets(box)
+            }
         }
         box.doOnAttach { attached ->
             WindowCompat.getInsetsController(activity.window, attached).addOnControllableInsetsChangedListener { _, types ->

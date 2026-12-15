@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.4.4 - 2026-12-15
+
+Fixes `@lynativekit/statusbar` on Android 14 and older ROMs that still report system bar and keyboard insets. No breaking changes; all packages move to 0.4.4 together.
+
+### Fixed
+
+- `@lynativekit/statusbar` (Android): `wrapContent` no longer pads below Android 15. There the decor avoids the system bars and adjustResize shrinks the window above the keyboard; some ROMs (seen on Huawei Enjoy 60, HarmonyOS 3.0) still report those insets, and padding by them left a blank band under the status bar and a page avoiding the keyboard twice. On Android 15+ the covered part is measured from the window's visible display frame, and re-measured when that frame changes after layout.
+
 ## 0.4.3 - 2026-12-15
 
 Fixes the top padding and bar strips of `@lynativekit/statusbar` on Android. No breaking changes; all packages move to 0.4.3 together.
