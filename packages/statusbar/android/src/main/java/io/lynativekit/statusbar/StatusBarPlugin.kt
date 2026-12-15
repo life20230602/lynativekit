@@ -79,22 +79,27 @@ object StatusBarPlugin {
      * when system UI hands the bars back (permission dialogs, notification shade, some ROM gestures reset it).
      */
     /**
-     * How much of the box the bottom bar or the keyboard really covers. Insets are heights measured from the bottom of the
-     * screen, so the cover is the box's bottom on screen minus the top of the covered area. With Android 15+ edge to edge,
-     * adjustResize no longer shrinks the window, the box reaches the bottom of the screen and the cover is the whole inset.
-     * Some ROMs (seen on Huawei / Honor) still shrink the window above the keyboard: the box already ends above it, the
-     * cover is 0, and padding by the keyboard height again would leave the page only screen minus two keyboards tall.
-     * Falls back to the inset when the position cannot be measured.
+     * How much of the box the system bars, cutout or keyboard really cover (left, top, right, bottom). Insets are thicknesses
+     * measured from the screen edges, so the cover is the overlap of the box (where it sits on screen) with the covered area.
+     * With Android 15+ edge to edge the window fills the screen and adjustResize no longer shrinks it, so the cover is the
+     * whole inset. Some ROMs (seen on Huawei / Honor) still place the window below the status bar and shrink it above the
+     * keyboard: the box already avoids them, the cover is 0, and padding again would leave a blank band under the status bar
+     * and a page only the screen minus two keyboards tall. Falls back to the insets when the position cannot be measured.
      */
-    private fun bottomCover(activity: Activity, view: View, inset: Int): Int {
-        if (inset <= 0) return 0
-        val screenBottom = runCatching {
-            if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds.bottom else null
-        }.getOrNull() ?: return inset
-        if (view.height <= 0) return inset
+    private fun coveredSides(activity: Activity, view: View, left: Int, top: Int, right: Int, bottom: Int): IntArray {
+        val raw = intArrayOf(left, top, right, bottom)
+        val screen = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds else null
+        }.getOrNull() ?: return raw
+        if (view.width <= 0 || view.height <= 0) return raw
         val location = IntArray(2)
         view.getLocationOnScreen(location)
-        return (location[1] + view.height - (screenBottom - inset)).coerceIn(0, inset)
+        return intArrayOf(
+            (screen.left + left - location[0]).coerceIn(0, left),
+            (screen.top + top - location[1]).coerceIn(0, top),
+            (location[0] + view.width - (screen.right - right)).coerceIn(0, right),
+            (location[1] + view.height - (screen.bottom - bottom)).coerceIn(0, bottom),
+        )
     }
 
     @JvmStatic
@@ -108,13 +113,14 @@ object StatusBarPlugin {
             } else {
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
                 val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-                v.setPadding(bars.left, bars.top, bars.right, bottomCover(activity, v, maxOf(bars.bottom, ime.bottom)))
+                val cover = coveredSides(activity, v, bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                v.setPadding(cover[0], cover[1], cover[2], cover[3])
             }
             WindowInsetsCompat.CONSUMED
         }
-        // The bottom padding depends on where the box ends on screen (see bottomCover); re-apply when a resize moves it.
-        box.addOnLayoutChangeListener { v, _, _, _, bottom, _, _, _, oldBottom ->
-            if (bottom != oldBottom) ViewCompat.requestApplyInsets(v)
+        // The padding depends on where the box sits on screen (see coveredSides); re-apply when the system moves or resizes it.
+        box.addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) ViewCompat.requestApplyInsets(v)
         }
         box.doOnAttach { attached ->
             WindowCompat.getInsetsController(activity.window, attached).addOnControllableInsetsChangedListener { _, types ->
@@ -221,7 +227,7 @@ object StatusBarPlugin {
         }
         val height = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
             ?: (24 * activity.resources.displayMetrics.density).toInt() // insets not dispatched yet: the usual 24dp
-        fitStrip(strip, height)
+        fitStrip(strip, coveredTop(activity, decor, height))
         strip.setBackgroundColor(color)
     }
 
@@ -236,15 +242,40 @@ object StatusBarPlugin {
             view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             decor.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
             ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
-                fitStrip(v, insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
+                fitStrip(v, coveredBottom(activity, decor, insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom))
                 insets
             }
             ViewCompat.requestApplyInsets(view)
         }
         ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
-            ?.let { fitStrip(strip, it) }
+            ?.let { fitStrip(strip, coveredBottom(activity, decor, it)) }
         strip.setBackgroundColor(color)
     }
+
+    /**
+     * The strips only paint the part of the window a bar really covers. Some ROMs (seen on Huawei / Honor) still place the
+     * window below the status bar and above the navigation bar under Android 15+; a full-height strip there would cover the
+     * top or bottom of the page. Falls back to the inset when the position cannot be measured.
+     */
+    private fun coveredTop(activity: Activity, decor: View, inset: Int): Int {
+        val screen = screenBounds(activity) ?: return inset
+        if (inset <= 0 || decor.height <= 0) return inset.coerceAtLeast(0)
+        val location = IntArray(2)
+        decor.getLocationOnScreen(location)
+        return (screen.top + inset - location[1]).coerceIn(0, inset)
+    }
+
+    private fun coveredBottom(activity: Activity, decor: View, inset: Int): Int {
+        val screen = screenBounds(activity) ?: return inset
+        if (inset <= 0 || decor.height <= 0) return inset.coerceAtLeast(0)
+        val location = IntArray(2)
+        decor.getLocationOnScreen(location)
+        return (location[1] + decor.height - (screen.bottom - inset)).coerceIn(0, inset)
+    }
+
+    private fun screenBounds(activity: Activity): android.graphics.Rect? = runCatching {
+        if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds else null
+    }.getOrNull()
 
     private fun fitStrip(strip: View, height: Int) {
         if (strip.layoutParams.height != height) strip.layoutParams = strip.layoutParams.apply { this.height = height }

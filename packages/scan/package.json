@@ -1,6 +1,6 @@
 {
   "name": "@lynativekit/scan",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "QR code scanning for Lynx apps: camera permission, <qr-camera> element, torch, album recognition.",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@lynativekit/core": "0.4.2"
+    "@lynativekit/core": "0.4.3"
   },
   "scripts": {
     "build": "tsc -b",

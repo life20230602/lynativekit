@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 0.4.3 - 2026-12-15
+
+Fixes the top padding and bar strips of `@lynativekit/statusbar` on Android. No breaking changes; all packages move to 0.4.3 together.
+
+### Fixed
+
+- `@lynativekit/statusbar` (Android): `wrapContent` pads every side (not only the bottom) by the part of the box the system bars, cutout or keyboard actually cover, and the status / navigation bar strips only paint the covered part of the window. On ROMs that still place the window below the status bar under Android 15+ (seen on Huawei / Honor), pages showed a blank band under the status bar.
+
 ## 0.4.2 - 2026-12-15
 
 Fixes the bottom padding of `@lynativekit/statusbar` on Android. No breaking changes; all packages move to 0.4.2 together.
